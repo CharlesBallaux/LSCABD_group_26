@@ -34,11 +34,16 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
 | 3 | 9 proteins appear under an old and a new name (same assay) | merge each pair | 1481 → 1472 proteins |
 | 4 | 21 proteins missing within one batch only | not imputed | NA kept |
 | 5 | 150 proteins > 50% below detection limit | removed (label-independent) | 1472 → 1322 proteins |
-| 6 | No outlier samples | keep all | 867 samples |
+| 6 | 5 samples outside a strict PCA cut-off (end of step 8), no technical sign of failure | keep all; sensitivity check in part 3 | 867 samples |
 | 7 | PCA: samples cluster by **batch**, not biology | — | batch = largest source of variation |
 | 8 | Batch partly confounded with age | batch as covariate in all models; no correction of exported data | |
 
-**Output files** (step 9): `npx_clean.csv` (867 samples × 1322 proteins, NPX), `metadata_clean.csv`, `removed_proteins.csv`.
+**Output files** (step 9): `npx_clean.csv` (867 samples × 1322 proteins, NPX), `metadata_clean.csv`, `removed_proteins.csv`, `flagged_samples.csv`.
+
+**Planned checks for part 3 (don't forget):**
+
+- Run part 3 a second time **without the flagged samples** (`flagged_samples.csv`, end of step 8) and check that the conclusions stay the same.
+- Repeat part 3 with LOD cut-offs of 25% and 75% (step 5).
 
 **Before running:** put this .Rmd in the same folder as the three CSV files. No `setwd()` is needed, so it runs on every computer.
 
@@ -402,7 +407,7 @@ summary(meta[, c("pct_below_lod", "n_missing_npx")])
 
 **Reading this:** every sample has 4–18% of proteins below the LOD in one smooth distribution, and sample medians are similar across batches. No sample stands out.
 
-**Decision:** keep all **867 samples**. The PCA in step 7 is a second check.
+**Decision:** keep all **867 samples**. A second check with a fixed cut-off follows at the end of step 8, on the PCA after batch centring.
 
 # Step 7 — Standardisation and PCA
 
@@ -563,6 +568,54 @@ Sc    <- cbind(as.data.frame(pca_c$x[, 1:3]), meta)
 
 Correcting the data first and then testing on it has two problems: the test does not know that batch effects were estimated (p-values too small), and because batch and age are confounded, the correction removes part of the real age effect, or, if age is "protected" in the correction, the later age test becomes circular. The limma documentation itself states that `removeBatchEffect()` is meant for plotting, not as input for tests.
 
+## Outlier check: samples far from the rest
+
+**Why:** a sample can look normal on the quality columns (step 6) but still have an unusual protein profile overall, for example after bad handling of the tube. Lesson 2: look into outliers, but only remove them with a reason, because an unusual sample can also be real biology.
+
+**The rule**
+
+1. Use the PCA **after batch centring** (above), so no sample looks unusual just because of its batch.
+2. For each sample, compute its distance from the centre on PC1–PC5, with each PC scaled to SD 1.
+3. Flag a sample if that distance is above the 99.9% cut-off of a χ² distribution with 5 degrees of freedom (`qchisq(0.999, 5)` ≈ 20.5). *(Beyond the course material: because PCs are uncorrelated, this distance is the Mahalanobis distance, which follows a χ² distribution for normally distributed data.)*
+4. For each flagged sample, look for a **technical** sign of failure: a high % of proteins below the LOD, or missing values.
+
+**What the code does:** `scale()` gives every PC score SD 1; `rowSums(sc^2)` adds up the squared scores per sample (the distance); `qchisq()` gives the cut-off. Plot A shows the flagged samples (orange) on the batch-centred PCA; their IDs are in the table below the plots, B the distribution of the distance, C where the flagged samples sit among all samples for % below LOD.
+
+```{r outliers, fig.height = 4}
+k      <- 5
+sc     <- scale(pca_c$x[, 1:k])          # PC1-5 scores, each scaled to SD 1
+d2     <- rowSums(sc^2)                  # squared distance from the centre
+cutoff <- qchisq(0.999, df = k)
+
+flag_tbl <- meta[match(rownames(sc), meta$sample_kit_id),
+                 c("sample_kit_id", "subject.subjectGuid", "olink_batch_id",
+                   "sample.visitName", "pct_below_lod", "n_missing_npx")]
+flag_tbl$distance <- round(d2, 1)
+flag_tbl <- flag_tbl[d2 > cutoff, ]
+flag_tbl <- flag_tbl[order(-flag_tbl$distance), ]
+rownames(flag_tbl) <- NULL
+
+o1 <- Sc %>% mutate(flagged = sample_kit_id %in% flag_tbl$sample_kit_id) %>%
+  ggplot(aes(PC1, PC2)) +
+  geom_point(aes(color = flagged), size = 1.2, alpha = 0.7) +
+  scale_color_manual(values = c(`FALSE` = "grey75", `TRUE` = pal[2]), guide = "none") +
+  labs(title = "A  Batch-centred PCA", subtitle = "orange = flagged")
+o2 <- data.frame(d2 = d2) %>% ggplot(aes(d2)) +
+  geom_histogram(bins = 40, fill = "grey75", color = "white") +
+  geom_vline(xintercept = cutoff, linetype = "dashed", color = pal[2]) +
+  labs(title = "B  Distance on PC1-5", subtitle = "dashed = cut-off", x = "squared distance", y = "samples")
+o3 <- ggplot(meta, aes(pct_below_lod)) +
+  geom_histogram(bins = 30, fill = "grey75", color = "white") +
+  geom_vline(data = flag_tbl, aes(xintercept = pct_below_lod), color = pal[2]) +
+  labs(title = "C  % below LOD", subtitle = "orange = flagged samples", x = "% per sample", y = "samples")
+o1 | o2 | o3
+flag_tbl
+```
+
+**Reading this:** `r nrow(flag_tbl)` samples are above the cut-off. By chance alone you would expect about `r round(0.001 * nrow(sc), 1)`; real data usually have heavier tails than a normal distribution, which is why flagged samples are checked rather than removed automatically. The flagged samples have `r min(flag_tbl$pct_below_lod)`–`r max(flag_tbl$pct_below_lod)`% of proteins below the LOD, inside the range of all samples (`r min(meta$pct_below_lod)`–`r max(meta$pct_below_lod)`%), and they come from `r length(unique(flag_tbl$subject.subjectGuid))` different donors and `r length(unique(flag_tbl$olink_batch_id))` batches. Flu Year 1 Day 0 samples among them: `r sum(flag_tbl$sample.visitName == "Flu Year 1 Day 0")`. So there is no technical sign of a failed measurement.
+
+**Decision:** keep all **867 samples**. Removing them without a technical reason would remove possibly real biological variation, and a handful of samples hardly changes a model fitted on hundreds. **Sensitivity check:** part 3 is run a second time without these samples (saved as `flagged_samples.csv` in step 9). If the conclusions stay the same, the choice does not matter.
+
 # Step 9 — Summary and output files
 
 **What the code does**
@@ -570,6 +623,7 @@ Correcting the data first and then testing on it has two problems: the test does
 - `npx_clean.csv`: the filtered matrix (merged names + LOD filter). **NPX scale, not standardised, not batch-corrected, `NA` kept.** First column = `sample_kit_id`.
 - `metadata_clean.csv`: the metadata in the same sample order, with the donor median BMI added (`bmi_donor_median`).
 - `removed_proteins.csv`: every removed protein and the reason, for the Methods section.
+- `flagged_samples.csv`: the samples flagged by the outlier check (end of step 8), kept in the data, for the sensitivity check in part 3.
 - In R, convert categorical columns with `factor()` when you load the metadata later (e.g. batch, sex, CMV, age group); written to CSV they become text again.
 
 ```{r save}
@@ -585,6 +639,7 @@ removed <- rbind(
   data.frame(protein = names(old_to_new), reason = paste("merged into", old_to_new)),
   data.frame(protein = removed_lod, reason = "> 50% of samples below LOD"))
 write_csv(removed, "removed_proteins.csv")
+write_csv(flag_tbl, "flagged_samples.csv")
 
 cat("npx_clean.csv:", nrow(Xf), "samples x", ncol(Xf), "proteins\n")
 table(removed$reason == "> 50% of samples below LOD")
@@ -597,7 +652,7 @@ table(removed$reason == "> 50% of samples below LOD")
 | Renamed assays | merge 9 old/new name pairs | 1481 → 1472 proteins |
 | Batch-wise missing values | not imputed (MAR on batch) | `NA` kept in 21 proteins |
 | LOD filter | > 50% below LOD removed, label-independent | 1472 → 1322 proteins |
-| Sample QC | no outliers | 867 samples kept |
+| Sample QC | 5 samples flagged by a PCA cut-off, no technical sign of failure | 867 samples kept; sensitivity check in part 3 |
 | Normalisation / log2 | already done by the producer | not repeated |
 | Standardisation | only for PCA and heatmap | exported data in NPX |
 | Batch effect | strong, partly confounded with age | covariate in models; correction only for figures |
