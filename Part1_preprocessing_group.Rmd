@@ -31,6 +31,7 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
 | 1 | Data and metadata IDs match, same order | none needed | 867 samples |
 | 1 | Odd values on slide 7 come from Excel | read CSVs in R, never via Excel | values correct |
 | 2 | 96 donors, ~9 samples each | keep all samples here; choose time point/model per analysis | N = donors, not samples |
+| 2 | 2 BMI values of 0 (weight 0 kg): data-entry errors, noticed during part 2 | set to NA before computing the median BMI per donor | median BMI changes for 1 donor (23.5 → 24) |
 | 3 | 9 proteins appear under an old and a new name (same assay) | merge each pair | 1481 → 1472 proteins |
 | 4 | 21 proteins missing within one batch only | not imputed | NA kept |
 | 5 | 150 proteins > 50% below detection limit | removed (label-independent) | 1472 → 1322 proteins |
@@ -124,6 +125,85 @@ round(npx[1:5, 1:6], 3)
 # Step 2 — Study design and the real N
 
 **Why:** repeated samples of one person are not independent (pseudoreplication, lesson 1). We need the number of **people**, and how they are spread over groups and visits. We also check whether the groups are balanced on sex, CMV and BMI, because an imbalance can confound any comparison (lesson 1).
+
+## BMI check: impossible values
+
+**What we noticed.** This check was added after a first version of this file. In part 2 we use the **median BMI per donor** over all visits, and we wanted to show that BMI is stable within a person. So we computed, for every donor, the standard deviation (SD) of their BMI over all their visits:
+
+- **What this SD means:** how much one person's BMI moves up and down from visit to visit. An SD of 0 means the same BMI at every visit; an SD of 1 means it typically differs about 1 BMI unit from that person's average.
+- **The median of these SDs** (one value per donor) tells how stable BMI is for a *typical* person.
+- **The maximum** tells which single donor varies most.
+
+The median SD was 0.71, but the maximum was **8.84** (donor BR1028). For a real person, that would mean BMI moving up and down by more than 20 points within two years, which is not possible. So we looked at the raw values of the donors with the largest SD.
+
+**What the code does**
+
+- `bmi_sd()` is a small helper: per donor (`group_by`), it computes the SD of BMI over all visits. `na.rm = TRUE` skips visits where BMI is missing.
+- The second table lists every measurement (BMI, height, weight) of the four donors with the largest SD.
+
+```{r bmi-check}
+bmi_sd <- function(bmi) {
+  data.frame(donor = meta$subject.subjectGuid, bmi = bmi) %>%
+    group_by(donor) %>%
+    summarise(sd_bmi = sd(bmi, na.rm = TRUE)) %>%
+    arrange(desc(sd_bmi))
+}
+
+sd_raw <- bmi_sd(meta$am.bmi)
+data.frame(median_within_donor_SD = round(median(sd_raw$sd_bmi, na.rm = TRUE), 2),
+           max_within_donor_SD    = round(max(sd_raw$sd_bmi, na.rm = TRUE), 2))
+head(sd_raw, 4)
+
+check_donors <- head(sd_raw$donor, 4)
+meta %>%
+  filter(subject.subjectGuid %in% check_donors) %>%
+  arrange(match(subject.subjectGuid, check_donors), sample.daysSinceFirstVisit) %>%
+  select(donor = subject.subjectGuid, visit = sample.visitName,
+         BMI = am.bmi, height_cm = am.height, weight_kg = am.weight)
+```
+
+**Reading this**
+
+- **BR1028:** BMI 25 at every visit, except **0** at Flu Year 1 Day 7, where the weight is also **0 kg**. That single 0 causes the whole SD of 8.84.
+- **BR1013:** the same error (BMI 0, weight 0 kg) at Flu Year 2 Day 7; otherwise 23–25.
+- **BR2052:** BMI 32–38 at every visit, except **24** at Flu Year 2 Day 90. The weight is missing at exactly that visit. With a height of about 165 cm and a weight of about 87 kg, a BMI of about 32 would be expected. So this value is **suspicious**, but not impossible, and we cannot prove that it is wrong.
+- **BR1048:** a real change. The weight rises steadily from 104 to 118 kg, so BMI rises from 39 to 45.
+- BMI is recorded as a **whole number** in this dataset, so part of the small variation in other donors is just rounding.
+
+**Interpretation:** a BMI of 0 together with a weight of 0 kg is physically impossible. Most likely a missing measurement was entered as 0 instead of being left empty.
+
+**Decision**
+
+- The **two zeros** (BMI and weight) are set to `NA`: they are missing measurements, not real values.
+- The **24 of BR2052** is kept, because it is not impossible. It is reported here, and it does not matter for the analysis: the **median** BMI of BR2052 is 33 with or without it.
+- **Why the median per donor protects against this kind of error:** one wrong value among 7–9 correct ones does not move the median. With the zero included, the *mean* BMI of BR1028 would have been about 21.9 instead of 25. The median was 25 either way.
+
+**What the code does:** `which(meta$am.bmi == 0)` finds the rows with BMI 0; those values (and weights of 0) are replaced by `NA`. Then the SDs are recomputed to compare before and after.
+
+```{r bmi-fix}
+bmi_zero <- which(meta$am.bmi == 0)
+meta[bmi_zero, c("subject.subjectGuid", "sample.visitName", "am.bmi", "am.weight")]
+
+meta$am.bmi[bmi_zero] <- NA
+meta$am.weight[which(meta$am.weight == 0)] <- NA
+
+sd_fixed <- bmi_sd(meta$am.bmi)
+data.frame(version = c("before (with the zeros)", "after (zeros set to NA)"),
+           median_within_donor_SD = round(c(median(sd_raw$sd_bmi, na.rm = TRUE),
+                                            median(sd_fixed$sd_bmi, na.rm = TRUE)), 2),
+           max_within_donor_SD    = round(c(max(sd_raw$sd_bmi, na.rm = TRUE),
+                                            max(sd_fixed$sd_bmi, na.rm = TRUE)), 2),
+           donor_with_max         = c(sd_raw$donor[1], sd_fixed$donor[1]))
+```
+
+**Reading this**
+
+- **The median SD barely changes** (0.71 → 0.70). Two donors out of 96 hardly move a median. This is the number that shows BMI is stable within a person, so the choice of the median BMI per donor in part 2 still stands.
+- **The maximum drops from 8.84 to 4.31**, and now belongs to BR2052, because of the suspicious 24 above. Only if that value were also removed would the maximum be a real change (BR1048, 3.03).
+- **Lesson:** the maximum is not a measure of how stable BMI is, because a single entry error decides it. It is useful as an **error detector**: a high value means "look at this donor". That is how we found these two zeros.
+- **Effect on the rest:** the median BMI changes for one donor only (BR1013: 23.5 → 24). In part 2 the age effect stays the same (0.501 NPX before and after).
+
+## Design numbers
 
 **What the code does**
 
@@ -650,6 +730,7 @@ table(removed$reason == "> 50% of samples below LOD")
 | Step | Decision | Effect |
 |---|---|---|
 | Loading | read CSVs in R, not Excel | values correct |
+| BMI check | 2 impossible BMI values (0, with weight 0 kg) set to NA; 1 suspicious value (BR2052) reported, kept | median BMI per donor robust |
 | Design | 96 donors, ~9 samples each | handle repeated samples per analysis |
 | Renamed assays | merge 9 old/new name pairs | 1481 → 1472 proteins |
 | Batch-wise missing values | not imputed (MAR on batch) | `NA` kept in 21 proteins |
