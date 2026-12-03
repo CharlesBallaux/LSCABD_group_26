@@ -241,6 +241,46 @@ tidy_lm(fit)
 - `sexMale`: men compared with women.
 - `batch...`: each batch compared with the reference batch. These are technical corrections, not results.
 
+**How batch enters the model.** Batch is a categorical variable with `r nlevels(d$batch)` levels at this visit. A regression model cannot calculate with a label like "20211036", so R turns batch into **dummy variables** (0/1): one per batch except the first, which becomes the **reference** (`r levels(d$batch)[1]`, the first level in numeric order). Each `batch...` coefficient is the average difference in IL-6 between that batch and the reference batch, for donors with the same age group, BMI and sex.
+
+**Why these are "technical corrections, not results".** A batch is a measurement run, not a property of the donor: samples measured at another time, with other reagent lots and plates, can come out systematically higher or lower (part 1, step 7). So a batch coefficient says something about the measurement, not about IL-6 in the body, and we do not interpret or report it as a finding. Batch is in the model to protect the age effect: the batches are unevenly spread over the age groups (step 3), so without batch a measurement difference between batches could look like an age difference (batch as a confounder, lesson 1). With batch in the model, young and older adults are in effect compared *within* each batch. The data themselves are not changed; the correction happens inside the model.
+
+## Does the choice of reference batch matter?
+
+**Why we check this:** the batch coefficients depend on which batch is the reference, so the question is whether our answer (the age effect) depends on it too.
+
+**What the code does**
+
+- `relevel()` makes another batch the reference; the model is refitted once with each of the `r nlevels(d$batch)` batches as reference, and the age effect, BMI effect and R² are collected.
+- `drop1(fit, test = "F")` tests each variable **as a whole**: for batch, all batch levels together in one F-test (does the model get significantly worse without batch?). This test does not depend on the reference.
+
+```{r reference-batch}
+ref_check <- bind_rows(lapply(levels(d$batch), function(ref) {
+  dd <- d; dd$batch <- relevel(dd$batch, ref = ref)
+  m <- lm(il6 ~ age_group + bmi_c + sex + batch, data = dd)
+  data.frame(reference_batch = ref,
+             samples_in_reference = sum(d$batch == ref),
+             age_effect = round(coef(m)["age_groupOlder Adult"], 3),
+             age_p = signif(coef(summary(m))["age_groupOlder Adult", 4], 2),
+             bmi_effect = round(coef(m)["bmi_c"], 3),
+             R2 = round(summary(m)$r.squared, 3),
+             intercept = round(coef(m)["(Intercept)"], 2),
+             row.names = NULL)
+}))
+ref_check
+
+drop1(fit, test = "F")
+p_batch <- drop1(fit, test = "F")["batch", "Pr(>F)"]
+```
+
+**Reading this**
+
+- **The age effect, the BMI effect and R² are identical for every reference batch.** The reference is only a different way of writing down the same `r nlevels(d$batch)` batch levels: in every version each batch gets its own level, so the fitted values and residuals, and therefore all other coefficients, are the same.
+- **Only the intercept and the batch coefficients change**, because they are comparisons *with the reference*: with another reference you make other comparisons (batch A vs B in one version is the same difference as B vs A, with the sign flipped, in another). Since we do not interpret the batch coefficients, this does not affect our conclusion.
+- **Our choice:** the default reference `r levels(d$batch)[1]` is also the **largest** batch at this visit (`r sum(d$batch == levels(d$batch)[1])` of `r nrow(d)` samples), which makes the intercept and the batch comparisons as precise as possible. A batch with few samples as reference (e.g. `r names(which.min(table(d$batch)))`, `r min(table(d$batch))` samples) would make every batch comparison rest on those few samples.
+- **Batch as a whole:** the F-test for all batch levels together gives p = `r signif(p_batch, 2)`, the same for every reference. This is the right way to ask "does batch matter?", rather than looking at the separate batch coefficients.
+- **Why batch stays in the model even if this test is not significant:** batch was included **before** looking at the results, because of the study design: it is unevenly spread over the age groups and it was the largest source of variation in the PCA (part 1). Removing a variable because its p-value happens to be large is a data-driven choice that makes the other p-values less reliable, and "not significant" does not mean "no batch difference". In step 7 we also see what batch did to the age effect: little (0.58 → 0.61), which could not be known in advance.
+
 ```{r age-effect}
 b  <- coef(fit)["age_groupOlder Adult"]
 ci <- confint(fit)["age_groupOlder Adult", ]
@@ -443,11 +483,12 @@ write_csv(age_effects, file.path(results_dir, "part2_age_effects.csv"))
 
 **Result.** In `r nrow(d)` healthy adults at baseline, plasma IL-6 was `r round(b, 2)` NPX higher in older than in young adults (95% CI `r round(ci[1], 2)`–`r round(ci[2], 2)`; p = `r signif(p, 2)`), adjusted for BMI, sex and Olink batch. This corresponds to about `r round((2^b - 1) * 100)`% more IL-6. Adjusting for BMI reduced the age difference by about `r round((1 - age_effects$estimate[3] / age_effects$estimate[2]) * 100)`%, but did not remove it. The result was the same with all four IL-6 measurements, with additional adjustment for CMV, with a curved BMI effect, and without the most influential donor. **The hypothesis is supported.**
 
-**How this relates to the paper.** The paper reports no significant age difference in IL-6. Our analysis differs in several ways, so the two results do not directly contradict each other:
+**How this relates to the paper.** The paper reports no significant age difference in IL-6 (main text; Extended Data Fig. 1a). Its comparison of all proteins (Fig. 1b) uses the **same visit** as we do (Flu Year 1 Day 0), with the model `NPX ~ age group + CMV + sex` and a correction for multiple testing (Methods, "Olink analysis"; legend of Fig. 1b). Our result differs, and the difference is **not** explained by our choice of adjustment variables:
 
-- We test **one protein, chosen in advance**, at **one time point** with one sample per donor. The paper tested all proteins over all visits with a mixed model and corrected for multiple testing across all of them (Methods, "Olink analysis").
-- One prespecified test needs no multiple-testing correction. In part 3 we will see whether IL-6 still stands out when it is one of ~1300 tests, which links parts 2 and 3.
-- Extended Data Fig. 1a uses Spearman correlations over time, not a model adjusted for BMI and batch.
+- With the paper's own adjustment variables (age group, CMV, sex) on our data, IL-6 is still clearly higher in older adults (part 3, step 9).
+- IL-6 also stays significant after correcting for multiple testing over all ~1300 proteins (part 3).
+- So the difference most likely lies in something we cannot reproduce from the paper's description, for example how the NPX values were processed before the analysis (the paper's model uses "bridged" NPX values) or details of the model fitting. We report this openly as a discrepancy, not as a correction of the paper.
+- Extended Data Fig. 1a shows IL-6 over time with Spearman correlations, not a model adjusted for BMI and batch.
 
 **Limitations (for the Discussion)**
 
@@ -462,9 +503,11 @@ write_csv(age_effects, file.path(results_dir, "part2_age_effects.csv"))
 - **Why a linear model and not a t-test?** A t-test compares two groups and cannot adjust for BMI, sex or batch. A linear model with only age group is the same as a t-test (model 1 in step 7); adding variables makes it multivariable.
 - **Why only Flu Year 1 Day 0?** One sample per donor → independent observations, no pseudoreplication. Before the vaccine → no vaccine effect on IL-6.
 - **Why is batch in the model?** Batch shifts the NPX values (part 1, step 7) and is unevenly spread over the age groups (step 3). Without it, a batch difference could look like an age difference.
+- **Does the choice of reference batch change the result?** No (step 5): the age effect, BMI effect and R² are identical with every reference; only the intercept and the batch coefficients change, because they are comparisons with the reference. We use the largest batch as reference.
+- **No batch coefficient is significant, so why not drop batch?** It was included in advance because of the design (confounded with age, largest source of variation in part 1). Dropping variables based on their p-value is data-driven and makes the other p-values less reliable. Batch as a whole is tested with one F-test (`drop1`), not with the separate coefficients.
 - **What does a coefficient of 0.5 mean?** 0.5 NPX higher on a log2 scale = 2^0.5 ≈ 1.41 times as much IL-6, so about 41% more, at the same BMI, sex and batch.
 - **Why this IL-6 copy?** Fewest values below the LOD and best agreement with the other copies; chosen before looking at the result, and the result is the same for all four (step 8).
-- **The paper found no effect, you do. Who is right?** Different question and design (step 10); part 3 shows what happens after multiple-testing correction.
+- **The paper found no effect, you do. Who is right?** We cannot settle that with the data we have. The paper analysed the same visit, but with the paper's own adjustment variables our data still show the IL-6 difference (part 3, step 9), so it is not caused by our modelling choices. The most likely source is a difference in data processing (the paper uses "bridged" NPX) or model details that the paper does not describe. We report it as a discrepancy.
 
 ```{r session, include=FALSE}
 sessionInfo()

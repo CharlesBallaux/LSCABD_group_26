@@ -43,8 +43,8 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
 
 **Planned checks for part 3 (don't forget):**
 
-- Run part 3 a second time **without the flagged samples** (`flagged_samples.csv`, end of step 8) and check that the conclusions stay the same.
-- Repeat part 3 with LOD cut-offs of 25% and 75% (step 5).
+- Run part 3 a second time **without the flagged samples** (`flagged_samples.csv`, end of step 8) and check that the conclusions stay the same. → *Not needed: parts 2 and 3 use only Flu Year 1 Day 0, and none of the 5 flagged samples is from that visit (part 3, step 2).*
+- Repeat part 3 with LOD cut-offs of 25% and 75% (step 5). → *Done in part 3, step 10.*
 
 **Before running:** this .Rmd sits in the root of the repository; the three raw CSV files are in the `data/` folder. The output files of step 9 are also written to `data/`. All paths are relative to the .Rmd (R Markdown always knits from the folder the .Rmd is in), so no `setwd()` is needed and it runs on every computer.
 
