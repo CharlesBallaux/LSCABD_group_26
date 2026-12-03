@@ -145,16 +145,25 @@ data.frame(check = c("donors at Flu Year 1 Day 0", "IL-6 missing",
                  sum(is.na(d_all$bmi_draw)), sum(is.na(d_all$bmi))))
 ```
 
-**Why the donor median BMI and not the BMI at this draw:** with the BMI measured at this draw we would lose `r sum(is.na(d_all$bmi_draw))` donors. BMI hardly changes within a person: the code below shows the typical spread of BMI within one donor over all visits.
+**Why the donor median BMI and not the BMI at this draw:** with the BMI measured at this draw we would lose `r sum(is.na(d_all$bmi_draw))` donors. That is only acceptable if BMI hardly changes within a person, so we check that.
+
+**What the code does:** per donor, `sd()` computes the standard deviation (SD) of BMI over all visits, i.e. how much that person's BMI moves from visit to visit (`na.rm = TRUE` skips visits without a BMI). We then summarise these 96 SDs with their median (a typical person) and their maximum (the donor who varies most), and compare them with the spread of BMI *between* people.
 
 ```{r bmi-stability}
-meta %>% group_by(subject.subjectGuid) %>%
-  summarise(sd_bmi = sd(am.bmi, na.rm = TRUE)) %>%
-  summarise(median_within_donor_SD = round(median(sd_bmi, na.rm = TRUE), 2),
-            max_within_donor_SD    = round(max(sd_bmi, na.rm = TRUE), 2))
+sd_per_donor <- meta %>% group_by(subject.subjectGuid) %>%
+  summarise(sd_bmi = sd(am.bmi, na.rm = TRUE)) %>% arrange(desc(sd_bmi))
+
+data.frame(median_within_donor_SD = round(median(sd_per_donor$sd_bmi, na.rm = TRUE), 2),
+           max_within_donor_SD    = round(max(sd_per_donor$sd_bmi, na.rm = TRUE), 2),
+           donor_with_max         = sd_per_donor$subject.subjectGuid[1],
+           SD_between_donors      = round(sd(d_all$bmi, na.rm = TRUE), 2))
 ```
 
-A median spread of well under 1 BMI unit within a person, against a spread of several units between people, means the donor median is a good stand-in for BMI at Day 0.
+**Reading this**
+
+- **The median SD within a donor** (`r round(median(sd_per_donor$sd_bmi, na.rm = TRUE), 2)` BMI units) is the measure of stability: for a typical person, BMI hardly moves over two years, while BMI differs by `r round(sd(d_all$bmi, na.rm = TRUE), 1)` units (SD) *between* people. So the donor median is a good stand-in for BMI at Day 0.
+- **The maximum** (`r round(max(sd_per_donor$sd_bmi, na.rm = TRUE), 2)`, donor `r sd_per_donor$subject.subjectGuid[1]`) is *not* a measure of stability: one suspicious value (a BMI of 24 between values of 32–38, at a visit where the weight is missing) causes it. A maximum is decided by a single measurement, so it is mainly useful for finding errors.
+- **How we found and fixed two errors:** in a first version of this analysis the maximum was 8.84. When we looked at that donor (BR1028), we found a BMI of 0 with a weight of 0 kg, and a second donor (BR1013) had the same error: missing measurements entered as 0. We set both to `NA` in part 1 (step 2, "BMI check"), where the full check is shown. The median SD barely changed (0.71 → 0.70), the median BMI changed for one donor only (23.5 → 24), and the age effect in step 5 stayed the same (0.501 before and after). The median per donor is robust to such errors: one wrong value among 7–9 correct ones does not move it.
 
 ```{r complete-cases}
 d <- d_all %>% filter(!is.na(il6), !is.na(bmi)) %>%
