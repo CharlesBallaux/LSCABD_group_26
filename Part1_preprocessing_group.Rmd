@@ -45,14 +45,16 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
 - Run part 3 a second time **without the flagged samples** (`flagged_samples.csv`, end of step 8) and check that the conclusions stay the same.
 - Repeat part 3 with LOD cut-offs of 25% and 75% (step 5).
 
-**Before running:** put this .Rmd in the same folder as the three CSV files. No `setwd()` is needed, so it runs on every computer.
+**Before running:** this .Rmd sits in the root of the repository; the three raw CSV files are in the `data/` folder. The output files of step 9 are also written to `data/`. All paths are relative to the .Rmd (R Markdown always knits from the folder the .Rmd is in), so no `setwd()` is needed and it runs on every computer.
 
 # Step 0 — Setup
 
-**What the code does:** loads the packages (readr = reading CSVs, dplyr/tidyr = working with tables, ggplot2 = plots, patchwork = combining plots, scales = axis labels) and sets one plot style for all figures. Each variable gets its **own fixed colours** (age group = blue/orange, sex = pink/green, CMV = teal/yellow), so a colour never means two different things in different panels.
+**What the code does:** loads the packages (readr = reading CSVs, dplyr/tidyr = working with tables, ggplot2 = plots, patchwork = combining plots, scales = axis labels), sets `data_dir` (the folder with the data files, used in every `read_csv()`/`write_csv()` via `file.path()`, which glues a folder and a file name together into a path) and sets one plot style for all figures. Each variable gets its **own fixed colours** (age group = blue/orange, sex = pink/green, CMV = teal/yellow), so a colour never means two different things in different panels.
 
 ```{r packages}
 library(readr); library(dplyr); library(tidyr); library(ggplot2); library(patchwork); library(scales)
+
+data_dir <- "data"   # folder with the raw CSVs; the cleaned output files are written here too
 
 pal <- c("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17")
 # one fixed meaning per colour pair, used in every figure
@@ -84,9 +86,9 @@ The link between measurements and metadata is `sample_kit_id`.
 - The checks: `setequal()` = same IDs; `all(a == b)` = same order; `range()` = lowest and highest value (`na.rm = TRUE` skips missing values *for this calculation only*, nothing is deleted).
 
 ```{r load}
-proteins_npx_raw   <- read_csv("proteins_npx_raw.csv")
-sample_metadata    <- read_csv("sample_metadata.csv")
-protein_annotation <- read_csv("protein_annotation.csv")
+proteins_npx_raw   <- read_csv(file.path(data_dir, "proteins_npx_raw.csv"))
+sample_metadata    <- read_csv(file.path(data_dir, "sample_metadata.csv"))
+protein_annotation <- read_csv(file.path(data_dir, "protein_annotation.csv"))
 
 npx <- as.matrix(proteins_npx_raw[, -1])
 rownames(npx) <- proteins_npx_raw$sample_kit_id
@@ -618,7 +620,7 @@ flag_tbl
 
 # Step 9 — Summary and output files
 
-**What the code does**
+**What the code does** (all files are written to the `data/` folder, next to the raw data)
 
 - `npx_clean.csv`: the filtered matrix (merged names + LOD filter). **NPX scale, not standardised, not batch-corrected, `NA` kept.** First column = `sample_kit_id`.
 - `metadata_clean.csv`: the metadata in the same sample order, with the donor median BMI added (`bmi_donor_median`).
@@ -629,17 +631,17 @@ flag_tbl
 ```{r save}
 stopifnot(all(rownames(Xf) == meta$sample_kit_id))
 
-write_csv(data.frame(sample_kit_id = rownames(Xf), Xf, check.names = FALSE), "npx_clean.csv")
+write_csv(data.frame(sample_kit_id = rownames(Xf), Xf, check.names = FALSE), file.path(data_dir, "npx_clean.csv"))
 
 meta_clean <- meta
 meta_clean$bmi_donor_median <- as.numeric(bmi_donor[meta$subject.subjectGuid])
-write_csv(meta_clean, "metadata_clean.csv")
+write_csv(meta_clean, file.path(data_dir, "metadata_clean.csv"))
 
 removed <- rbind(
   data.frame(protein = names(old_to_new), reason = paste("merged into", old_to_new)),
   data.frame(protein = removed_lod, reason = "> 50% of samples below LOD"))
-write_csv(removed, "removed_proteins.csv")
-write_csv(flag_tbl, "flagged_samples.csv")
+write_csv(removed, file.path(data_dir, "removed_proteins.csv"))
+write_csv(flag_tbl, file.path(data_dir, "flagged_samples.csv"))
 
 cat("npx_clean.csv:", nrow(Xf), "samples x", ncol(Xf), "proteins\n")
 table(removed$reason == "> 50% of samples below LOD")

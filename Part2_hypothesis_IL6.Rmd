@@ -1,0 +1,462 @@
+---
+title: "Part 2 — Own research question: IL-6, age and BMI"
+subtitle: "LSABD group project · Olink-age dataset (Gong et al., Nature 2025)"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: flatly
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 4.2, dpi = 130)
+```
+
+# Read this first (summary for the group)
+
+**Goal of part 2** (slide 21): formulate one research question with a **multivariable** hypothesis, test it with a suitable statistical model, visualise the result and draw a conclusion.
+
+**Research question.** Is plasma IL-6 higher in older than in young adults, once body weight (BMI) is taken into account?
+
+**Hypothesis.** *At baseline (Flu Year 1 Day 0), plasma IL-6 is higher in older (55–65 y) than in young (25–36 y) adults, independent of BMI, sex and Olink batch.*
+
+- Outcome: IL-6 (NPX, continuous).
+- Explanatory variable of interest: age group (binary).
+- Adjustment variables: BMI (continuous), sex (binary), Olink batch (categorical).
+
+**Why this question**
+
+- *Inflammaging* is the idea that ageing comes with chronic low-grade inflammation, with IL-6 as a classic marker. *(Beyond the course material.)*
+- The paper reports **no significant age difference** in IL-6, TNF, IL-1B or IL-11 (main text and Extended Data Fig. 1a) and concludes that the age-related changes happen "without systemic inflammation". Its model for the proteins is `NPX ~ age group + CMV + sex` (Methods, "Olink analysis"). **BMI does not appear anywhere in the paper.**
+- Fat tissue produces IL-6 *(beyond the course material)*, and the older adults in our data have a higher BMI (part 1, step 2). So a crude young-vs-old comparison mixes up two things: age itself and body weight. Our question separates them.
+
+**Decisions at a glance**
+
+| Choice | Decision | Why |
+|---|---|---|
+| Time point | Flu Year 1 Day 0 only | one sample per donor → independent observations (no pseudoreplication, lesson 1); before vaccination, so no vaccine effect |
+| IL-6 measurement | `IL6_OID20911` (Neurology panel) | IL-6 is measured 4 times (once per panel); this copy has the fewest values below the LOD and agrees best with the other three (step 2) |
+| BMI | median BMI per donor over all visits | BMI at the Day 0 draw is missing for 18 of 92 donors; BMI barely changes within a person (step 3) |
+| Model | linear regression, `lm()` | continuous outcome on a log2 scale, one sample per person (lesson 3) |
+| Adjustment | BMI, sex, batch | BMI: the point of the question; sex: standard adjustment, also in the paper's model; batch: partly confounded with age (part 1, step 8) |
+| CMV | sensitivity analysis, not in the main model | in the paper's model, but the paper found no CMV effect on proteins |
+| Age × BMI interaction | extra analysis | does BMI raise IL-6 more strongly in older adults? |
+
+**Result:** see step 10 (all numbers in the text are filled in automatically when the file is knitted).
+
+**Before running:** run `Part1_preprocessing_group.Rmd` first: it writes `npx_clean.csv` and `metadata_clean.csv` to the `data/` folder. This .Rmd sits in the root of the repository, next to part 1, and reads from `data/`. Figures go to `figures/`, result tables to `results/`; both folders are created automatically. All paths are relative to the .Rmd, so it runs on every computer without `setwd()`.
+
+# Step 0 — Setup
+
+**What the code does:** loads the same packages as part 1, plus `car` (for the VIF in step 6); sets the three folders in one place (`file.path()` glues a folder and a file name into a path); and uses the same colours as part 1: age group is always blue (older) and orange (young).
+
+```{r packages}
+library(readr); library(dplyr); library(tidyr); library(ggplot2); library(patchwork); library(scales)
+library(car)   # vif(); install once with install.packages("car") if needed
+
+data_dir    <- "data"      # input: raw data + output files of part 1
+fig_dir     <- "figures"   # output: figures for the report
+results_dir <- "results"   # output: result tables
+dir.create(fig_dir, showWarnings = FALSE); dir.create(results_dir, showWarnings = FALSE)
+
+age_cols <- c(`Older Adult` = "#257de0", `Young Adult` = "#f47230")
+theme_set(theme_minimal(base_size = 11) +
+          theme(panel.grid.minor = element_blank(),
+                plot.title = element_text(face = "bold", size = 12),
+                plot.title.position = "plot", legend.position = "bottom"))
+```
+
+# Step 1 — Load the cleaned data from part 1
+
+**Why:** part 2 must build on exactly the same cleaned data as parts 3 and 4, so every number in the report is consistent.
+
+**What the code does**
+
+- `read_csv()` reads the two output files of part 1 and the protein annotation.
+- `stopifnot()` stops the script if the samples in the protein file and the metadata are not in the same order. Without this check, a protein value could end up next to the wrong person without any error message.
+
+```{r load}
+npx  <- read_csv(file.path(data_dir, "npx_clean.csv"))
+meta <- read_csv(file.path(data_dir, "metadata_clean.csv"))
+ann  <- read_csv(file.path(data_dir, "protein_annotation.csv"))
+
+stopifnot(all(npx$sample_kit_id == meta$sample_kit_id))
+dim(npx)
+```
+
+# Step 2 — Which of the four IL-6 measurements?
+
+**Why:** Olink Explore measures IL-6 once on each of its four panels (Cardiometabolic, Inflammation, Neurology, Oncology). These are four separate measurements of the same protein. We use one, and we need a technical reason for that choice that does **not** depend on the result (choosing the copy with the "best" p-value would be cheating).
+
+**What the code does**
+
+- `grep("^IL6_OID", ...)` finds the four IL-6 columns (`^` = "starts with"; IL6R and IL6ST are different proteins and are not matched).
+- The first table shows the panel and the % of samples below the detection limit (LOD) for each copy.
+- `cor()` computes how strongly each pair of copies agrees over all samples. `use = "pairwise.complete.obs"` skips missing values per pair.
+
+```{r il6-copies}
+il6_cols <- grep("^IL6_OID", names(npx), value = TRUE)
+
+ann %>% filter(protein %in% il6_cols) %>% select(protein, panel, pct_below_lod)
+
+r <- cor(npx[, il6_cols], use = "pairwise.complete.obs")
+round(r, 2)
+data.frame(copy = il6_cols,
+           mean_correlation_with_other_copies = round((colSums(r) - 1) / 3, 2))
+```
+
+**Reading this:** `IL6_OID20911` (Neurology panel) has the lowest % below the LOD and the highest average correlation with the other three copies, so it is the most reliable measurement. **Decision:** use `IL6_OID20911`. In step 8 we check that the conclusion is the same with the other three copies.
+
+# Step 3 — Build the analysis dataset
+
+**Why:** the hypothesis is about one time point (Flu Year 1 Day 0). At that visit every donor gave exactly one sample, so the observations are independent and an ordinary linear model is allowed. With all visits, the samples of one person would be counted as independent people (pseudoreplication, lesson 1).
+
+**What the code does**
+
+- `transmute()` keeps only the columns we need and gives them short names.
+- `filter(visit == "Flu Year 1 Day 0")` keeps the baseline visit.
+- `factor(..., levels = ...)` sets the **reference category**: the first level. With `"Young Adult"` first, the model reports how much higher (or lower) older adults are *compared with young adults*.
+- `droplevels()` removes batches that have no samples at this visit.
+- `bmi_c`: BMI **centred** on its mean (BMI minus the average BMI). This does not change the age effect; it only makes the intercept interpretable (step 5).
+
+```{r dataset}
+d_all <- meta %>%
+  transmute(sample_kit_id,
+            donor     = subject.subjectGuid,
+            visit     = sample.visitName,
+            age_group = factor(subject.ageGroup, levels = c("Young Adult", "Older Adult")),
+            age       = sample.subjectAgeAtDraw,
+            sex       = factor(subject.biologicalSex, levels = c("Female", "Male")),
+            cmv       = factor(cmv_status, levels = c("Negative", "Positive")),
+            batch     = factor(olink_batch_id),
+            bmi       = bmi_donor_median,
+            bmi_draw  = am.bmi) %>%
+  mutate(il6 = npx$IL6_OID20911) %>%
+  filter(visit == "Flu Year 1 Day 0") %>%
+  droplevels()
+
+stopifnot(!any(duplicated(d_all$donor)))   # one sample per donor
+
+data.frame(check = c("donors at Flu Year 1 Day 0", "IL-6 missing",
+                     "BMI at this draw missing", "median BMI per donor missing"),
+           n = c(nrow(d_all), sum(is.na(d_all$il6)),
+                 sum(is.na(d_all$bmi_draw)), sum(is.na(d_all$bmi))))
+```
+
+**Why the donor median BMI and not the BMI at this draw:** with the BMI measured at this draw we would lose `r sum(is.na(d_all$bmi_draw))` donors. BMI hardly changes within a person: the code below shows the typical spread of BMI within one donor over all visits.
+
+```{r bmi-stability}
+meta %>% group_by(subject.subjectGuid) %>%
+  summarise(sd_bmi = sd(am.bmi, na.rm = TRUE)) %>%
+  summarise(median_within_donor_SD = round(median(sd_bmi, na.rm = TRUE), 2),
+            max_within_donor_SD    = round(max(sd_bmi, na.rm = TRUE), 2))
+```
+
+A median spread of well under 1 BMI unit within a person, against a spread of several units between people, means the donor median is a good stand-in for BMI at Day 0.
+
+```{r complete-cases}
+d <- d_all %>% filter(!is.na(il6), !is.na(bmi)) %>%
+  mutate(bmi_c = bmi - mean(bmi))
+
+d %>% group_by(age_group) %>%
+  summarise(donors = n(), age_range = paste(min(age), "-", max(age)),
+            pct_female = round(mean(sex == "Female") * 100),
+            pct_CMV_pos = round(mean(cmv == "Positive") * 100),
+            mean_BMI = round(mean(bmi), 1))
+
+table(batch = d$batch, d$age_group)
+```
+
+**Reading this:** `r nrow(d)` donors are analysed (`r sum(d$age_group == "Older Adult")` older, `r sum(d$age_group == "Young Adult")` young). The groups are similar in sex. Older adults have a higher mean BMI, which is why BMI must be in the model. The batch table shows why batch must be in the model too: batch 20201752 contains mostly young adults, the other two large batches mostly older adults.
+
+# Step 4 — First look at the data
+
+**Why:** look before you test. The plots show the raw relationships, **without** any adjustment. They show what the model will have to separate.
+
+**What the code does**
+
+- Panel A: a boxplot of IL-6 per age group, with every donor as a dot (`geom_jitter` spreads the dots sideways so they don't overlap).
+- Panel B: IL-6 against BMI, coloured by age group, with a straight line per group (`geom_smooth(method = "lm")`).
+
+```{r explore, fig.height = 4}
+pA <- ggplot(d, aes(age_group, il6, colour = age_group)) +
+  geom_boxplot(outlier.shape = NA, width = 0.5) +
+  geom_jitter(width = 0.12, alpha = 0.6, size = 1.6) +
+  scale_colour_manual(values = age_cols, guide = "none") +
+  labs(title = "A  IL-6 per age group", x = NULL, y = "IL-6 (NPX, log2)")
+
+pB <- ggplot(d, aes(bmi, il6, colour = age_group)) +
+  geom_point(alpha = 0.7, size = 1.6) +
+  geom_smooth(method = "lm", se = FALSE) +
+  scale_colour_manual(values = age_cols, name = NULL) +
+  labs(title = "B  IL-6 against BMI", x = expression(BMI~(median~per~donor*","~kg/m^2)), y = "IL-6 (NPX, log2)")
+
+pA | pB
+```
+
+**Reading this:** IL-6 is higher in the older group (A), and IL-6 rises with BMI in both age groups (B). Because older adults also have a higher BMI, part of the difference in A could be a BMI difference. Only the model can tell how much of the age difference is left after taking BMI into account.
+
+# Step 5 — The main model
+
+**Why linear regression (lesson 3):** the outcome is continuous and already on a log2 scale, and every donor contributes one independent observation. A multiple linear regression estimates the age effect while holding BMI, sex and batch constant. A t-test can only compare two groups and cannot adjust for anything.
+
+**What the formula means:** `il6 ~ age_group + bmi_c + sex + batch` = "IL-6 is explained by age group, BMI, sex and batch, each added to the others". Each coefficient is the effect of that variable **with the others held constant**.
+
+**What the code does**
+
+- `lm()` fits the model; `summary()` gives each coefficient with its standard error, t-value and p-value.
+- `confint()` gives the 95% confidence intervals.
+- `tidy_lm()` is a small helper that puts both in one clean table (we reuse it below).
+
+```{r model}
+fit <- lm(il6 ~ age_group + bmi_c + sex + batch, data = d)
+summary(fit)
+
+tidy_lm <- function(model) {
+  s <- coef(summary(model)); ci <- confint(model)
+  data.frame(term = rownames(s),
+             estimate = round(s[, 1], 3),
+             CI95_low = round(ci[, 1], 3), CI95_high = round(ci[, 2], 3),
+             p_value  = signif(s[, 4], 2), row.names = NULL)
+}
+tidy_lm(fit)
+```
+
+**How to read each row**
+
+- `(Intercept)`: the predicted IL-6 for the reference person: a young woman with an average BMI (because BMI is centred) in batch `r levels(d$batch)[1]`. Without centring, it would be the prediction at BMI = 0, which is meaningless.
+- `age_groupOlder Adult`: **the answer to our question.** The difference in IL-6 between older and young adults with the same BMI, sex and batch.
+- `bmi_c`: the change in IL-6 per extra BMI unit, at the same age group, sex and batch.
+- `sexMale`: men compared with women.
+- `batch...`: each batch compared with the reference batch. These are technical corrections, not results.
+
+```{r age-effect}
+b  <- coef(fit)["age_groupOlder Adult"]
+ci <- confint(fit)["age_groupOlder Adult", ]
+p  <- coef(summary(fit))["age_groupOlder Adult", 4]
+b_bmi  <- coef(fit)["bmi_c"]
+p_bmi  <- coef(summary(fit))["bmi_c", 4]
+
+data.frame(quantity = c("difference (log2 NPX)", "fold change (2^difference)", "% higher in older adults"),
+           estimate = round(c(b, 2^b, (2^b - 1) * 100), 2),
+           CI95_low = round(c(ci[1], 2^ci[1], (2^ci[1] - 1) * 100), 2),
+           CI95_high = round(c(ci[2], 2^ci[2], (2^ci[2] - 1) * 100), 2))
+```
+
+**From log2 units to something you can say out loud:** NPX is on a log2 scale, so a difference of β NPX means 2^β times as much protein. That is why we convert the estimate (and its CI) with `2^`.
+
+**Reading this:** after adjustment for BMI, sex and batch, older adults have `r round(b, 2)` NPX more IL-6 (95% CI `r round(ci[1], 2)` to `r round(ci[2], 2)`; p = `r signif(p, 2)`). That is about `r round((2^b - 1) * 100)`% more IL-6 (95% CI `r round((2^ci[1] - 1) * 100)`% to `r round((2^ci[2] - 1) * 100)`%). The CI does not include 0, which matches p < 0.05. BMI itself is also strongly associated with IL-6: `r round(b_bmi, 3)` NPX per BMI unit (p = `r signif(p_bmi, 2)`), so 5 BMI units higher ≈ `r round((2^(5 * b_bmi) - 1) * 100)`% more IL-6. The model explains `r round(summary(fit)$r.squared * 100)`% of the variation in IL-6 (R²).
+
+# Step 6 — Check the model assumptions
+
+**Why:** the p-value and CI of a linear model are only trustworthy if its assumptions hold (lesson 3, slides 17–43). The rubric asks for this explicitly.
+
+| Assumption | What it means | How we check |
+|---|---|---|
+| Independence | one observation per person | by design (step 3) |
+| Linearity | IL-6 changes in a straight line with BMI | residuals against BMI (C) |
+| Equal variance (homoscedasticity) | the spread of the errors is the same everywhere | residuals against fitted values (A) |
+| Normality of the residuals | the errors are roughly normally distributed | QQ plot (B) |
+| No strong collinearity | the predictors are not too correlated with each other | VIF |
+| No single donor drives the result | no overly influential points | Cook's distance (D) |
+
+**What the code does**
+
+- `fitted()` = the value the model predicts for each donor; `resid()` = observed minus predicted (the error); `rstandard()` = the residual on a standardised scale.
+- A: residuals vs. fitted values. You want a shapeless cloud around 0, without a funnel.
+- B: QQ plot: if the residuals are normal, the dots lie on the line.
+- C: residuals vs. BMI with a smoothed curve (`loess`). A curve instead of a flat line would mean the effect of BMI is not linear.
+- D: Cook's distance per donor: how much the coefficients change if that donor is left out.
+
+```{r assumptions, fig.height = 7.5}
+diag <- data.frame(fitted = fitted(fit), resid = resid(fit), std_resid = rstandard(fit),
+                   bmi = d$bmi, cook = cooks.distance(fit), donor = d$donor,
+                   age_group = d$age_group)
+
+a1 <- ggplot(diag, aes(fitted, resid)) + geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_point(alpha = 0.7) + labs(title = "A  Residuals vs fitted", x = "fitted IL-6", y = "residual")
+a2 <- ggplot(diag, aes(sample = std_resid)) + stat_qq(alpha = 0.7) + stat_qq_line() +
+  labs(title = "B  Normal QQ plot", x = "theoretical quantile", y = "standardised residual")
+a3 <- ggplot(diag, aes(bmi, resid)) + geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_point(alpha = 0.7) + geom_smooth(method = "loess", se = FALSE, colour = "grey30") +
+  labs(title = "C  Residuals vs BMI (linearity)", x = "BMI", y = "residual")
+a4 <- ggplot(diag, aes(seq_along(cook), cook)) + geom_col(width = 0.7) +
+  geom_hline(yintercept = 4 / nrow(d), linetype = "dashed", colour = "#f47230") +
+  labs(title = "D  Cook's distance", x = "donor (index)", y = "Cook's distance")
+(a1 | a2) / (a3 | a4)
+
+shapiro.test(resid(fit))
+vif(fit)
+diag %>% arrange(desc(cook)) %>% head(3) %>% mutate(across(where(is.numeric), \(x) round(x, 2)))
+```
+
+**What the VIF table means:** `GVIF^(1/(2*Df))` is the version you can compare across variables (it corrects for batch having several coefficients). Values close to 1 mean the predictors hardly overlap. Square it to get the usual VIF scale; common worry thresholds are 5 or 10.
+
+**Reading this**
+
+- **Equal variance (A):** the residuals form a cloud around 0 with roughly the same spread from left to right, without a funnel shape. OK.
+- **Linearity (C):** the smoothed curve bends at both ends. Those ends rest on very few donors (`r sum(d$bmi < 21)` with BMI < 21, `r sum(d$bmi > 35)` with BMI > 35), and a loess curve is always unstable where there are few points. We test this formally below by adding a curved (squared) BMI term.
+- **Normality (B):** the points follow the line well in the middle; in the upper tail they lie above it, so there are a few more high IL-6 values than a normal distribution predicts (a slight right skew). The Shapiro-Wilk test agrees (p = `r signif(shapiro.test(resid(fit))$p.value, 2)`). With `r nrow(d)` observations a mild deviation like this has little effect on the coefficients and their CIs, and step 8 shows the result does not hang on a few donors. We mention it as a limitation.
+- **Collinearity:** all values are close to 1 (largest `r round(max(vif(fit)[, 3]), 2)`), so age and BMI do not overlap so much that the model can't separate them.
+- **Influence (D):** a few donors lie above the usual rule-of-thumb line (4/n, dashed), but all values are far below 1, the threshold for a really problematic point. In step 8 we refit without the most influential donor.
+
+**Linearity check: does a curved BMI effect fit better?**
+
+**What the code does:** `I(bmi_c^2)` adds BMI squared to the model, which allows a curve instead of a straight line (`I()` tells R to compute the square literally). `anova()` tests whether that curve explains significantly more than the straight line.
+
+```{r linearity-check}
+fit_quad <- lm(il6 ~ age_group + bmi_c + I(bmi_c^2) + sex + batch, data = d)
+anova(fit, fit_quad)
+p_quad <- anova(fit, fit_quad)$`Pr(>F)`[2]
+data.frame(model = c("straight BMI (main)", "curved BMI"),
+           age_effect = round(c(coef(fit)[2], coef(fit_quad)[2]), 3),
+           p_value = signif(c(coef(summary(fit))[2, 4], coef(summary(fit_quad))[2, 4]), 2))
+```
+
+**Reading this:** the curved term does not improve the model (p = `r signif(p_quad, 2)`), and the age effect barely changes. So a straight-line BMI effect is adequate, and the curve in panel C reflects the few donors at the extremes.
+
+# Step 7 — What does the BMI adjustment change?
+
+**Why:** this is the core of our question. We fit the model step by step and follow the age effect. If BMI explained the age difference, the age effect would shrink towards 0 once BMI is added.
+
+**What the code does:** fits four models that differ only in which adjustment variables they contain, and pulls out the age effect of each.
+
+| Model | Formula | Role |
+|---|---|---|
+| 1 | `il6 ~ age_group` | crude comparison (= a t-test written as a linear model) |
+| 2 | `+ sex + batch` | close to the paper's model, without BMI |
+| 3 | `+ bmi_c` | **our main model** |
+| 4 | `+ cmv` | sensitivity: also adjust for CMV, as the paper does |
+
+```{r model-steps}
+models <- list(
+  "1  unadjusted"         = lm(il6 ~ age_group, data = d),
+  "2  + sex + batch"      = lm(il6 ~ age_group + sex + batch, data = d),
+  "3  + BMI (main model)" = fit,
+  "4  + CMV (sensitivity)" = lm(il6 ~ age_group + bmi_c + sex + batch + cmv, data = d))
+
+age_effects <- bind_rows(lapply(names(models), function(nm) {
+  m <- models[[nm]]
+  data.frame(model = nm,
+             estimate = coef(m)["age_groupOlder Adult"],
+             CI95_low = confint(m)["age_groupOlder Adult", 1],
+             CI95_high = confint(m)["age_groupOlder Adult", 2],
+             p_value = coef(summary(m))["age_groupOlder Adult", 4])
+}))
+age_effects %>% mutate(across(estimate:CI95_high, \(x) round(x, 3)), p_value = signif(p_value, 2))
+```
+
+**Reading this:** without adjustment, older adults have `r round(age_effects$estimate[1], 2)` NPX more IL-6. Adding sex and batch hardly changes that (`r round(age_effects$estimate[2], 2)`). Adding BMI lowers it to `r round(age_effects$estimate[3], 2)`: about `r round((1 - age_effects$estimate[3] / age_effects$estimate[2]) * 100)`% of the age difference in model 2 goes along with the BMI difference between the groups. The rest stays and is still significant. Adding CMV changes nothing (`r round(age_effects$estimate[4], 2)`), so CMV status does not confound the result.
+
+**A point for the defence: is BMI a confounder or part of the ageing process?** A confounder is a third variable that is related to both the exposure and the outcome (lesson 1). BMI is related to age group and to IL-6, so it fits that definition. But body weight also rises *because* people age, so part of the BMI effect could be a route from ageing to IL-6 (a mediator). That is why we phrase the result carefully: we estimate the age difference **at the same BMI**, so the part of the age effect that does not run through body weight. *(The confounder/mediator distinction goes slightly beyond the course material.)*
+
+# Step 8 — Extra analyses and robustness
+
+## Does BMI matter more in older adults? (interaction)
+
+**Why:** slide 21 explicitly allows an interaction. An interaction asks whether the effect of one variable depends on another: here, whether the slope of IL-6 against BMI differs between young and older adults (in panel B of step 4 the two lines are not exactly parallel).
+
+**What the code does**
+
+- `age_group * bmi_c` = both main effects **plus** their product (the interaction term `age_groupOlder Adult:bmi_c`).
+- `anova(fit, fit_int)` compares the model without and with the interaction (an F-test): does the interaction explain significantly more variation?
+
+```{r interaction}
+fit_int <- lm(il6 ~ age_group * bmi_c + sex + batch, data = d)
+tidy_lm(fit_int) %>% filter(grepl("age_group|bmi", term))
+anova(fit, fit_int)
+p_int <- anova(fit, fit_int)$`Pr(>F)`[2]
+```
+
+**Reading this:** the interaction is `r ifelse(p_int < 0.05, "significant", "not significant")` (p = `r signif(p_int, 2)`). `r ifelse(p_int < 0.05, "The effect of BMI on IL-6 differs between the age groups.", "We find no evidence that BMI raises IL-6 more strongly in one age group than in the other, so the simpler main model (parallel lines) is kept.")` Note that "not significant" does not prove the slopes are equal; with this sample size, only a large difference in slope would be detectable.
+
+## Does the result depend on the IL-6 copy?
+
+**Why:** we chose `IL6_OID20911` for technical reasons (step 2). If the conclusion only held for that one copy, it would be fragile. Here we fit the same main model with each of the four copies.
+
+```{r copies}
+copy_check <- bind_rows(lapply(il6_cols, function(cc) {
+  dd <- d; dd$il6 <- npx[[cc]][match(dd$sample_kit_id, npx$sample_kit_id)]
+  m <- lm(il6 ~ age_group + bmi_c + sex + batch, data = dd)
+  data.frame(copy = cc, panel = ann$panel[match(cc, ann$protein)],
+             n = nobs(m),
+             estimate = round(coef(m)["age_groupOlder Adult"], 3),
+             p_value = signif(coef(summary(m))["age_groupOlder Adult", 4], 2))
+}))
+copy_check
+```
+
+**Reading this:** all four copies give a positive age effect (`r min(copy_check$estimate)` to `r max(copy_check$estimate)` NPX), with p between `r min(copy_check$p_value)` and `r max(copy_check$p_value)`. The conclusion does not depend on which IL-6 measurement we use.
+
+## Without the most influential donor
+
+```{r influence}
+worst <- which.max(cooks.distance(fit))
+fit_wo <- update(fit, data = d[-worst, ])
+data.frame(model = c("all donors", "without most influential donor"),
+           estimate = round(c(coef(fit)[2], coef(fit_wo)[2]), 3),
+           p_value = signif(c(coef(summary(fit))[2, 4], coef(summary(fit_wo))[2, 4]), 2))
+```
+
+**Reading this:** leaving out the donor with the highest Cook's distance (`r d$donor[worst]`) hardly changes the age effect. None of the 5 samples flagged in part 1 (`flagged_samples.csv`) is a Flu Year 1 Day 0 sample, so they do not affect part 2.
+
+# Step 9 — Figure for the report
+
+**Why:** the report needs one publication-quality figure that directly supports the hypothesis (rubric: visualisation quality). Panels A and B show the data; panel C shows the answer: the age effect with its 95% CI, and how it changes when we adjust for more variables.
+
+**What the code does:** reuses panels A and B from step 4 and adds a "forest plot" (C): one dot per model with a horizontal line for the 95% CI. The dashed line at 0 means "no difference". `ggsave()` writes the figure to `figures/` (as PNG and PDF) for the report; the table with the age effects goes to `results/`.
+
+```{r figure, fig.height = 4.4, fig.width = 11}
+pC <- age_effects %>%
+  mutate(model = factor(model, levels = rev(model)),
+         main = grepl("main", model)) %>%
+  ggplot(aes(estimate, model)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_errorbar(aes(xmin = CI95_low, xmax = CI95_high), width = 0.2, orientation = "y") +
+  geom_point(aes(shape = main, size = main), colour = "#257de0") +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 18), guide = "none") +
+  scale_size_manual(values = c(`FALSE` = 2.8, `TRUE` = 4.5), guide = "none") +
+  labs(title = "C  Age effect on IL-6 (older vs young)",
+       x = "difference in IL-6 (NPX, log2) with 95% CI", y = NULL)
+
+fig <- (pA | pB | pC) + plot_layout(widths = c(0.8, 1.2, 1.4))
+fig
+ggsave(file.path(fig_dir, "part2_IL6_age_BMI.png"), fig, width = 11, height = 4.4, dpi = 300)
+ggsave(file.path(fig_dir, "part2_IL6_age_BMI.pdf"), fig, width = 11, height = 4.4)
+write_csv(age_effects, file.path(results_dir, "part2_age_effects.csv"))
+```
+
+**Suggested figure legend:** *Figure X. Plasma IL-6 at baseline (Flu Year 1 Day 0) in young (25–36 y) and older (55–65 y) adults (n = `r nrow(d)`). (A) IL-6 per age group; each dot is one donor. (B) IL-6 against BMI (median per donor), with a least-squares line per age group. (C) Difference in IL-6 between older and young adults (log2 NPX, 95% CI) from linear regression models with increasing adjustment; the diamond marks the main model (adjusted for BMI, sex and Olink batch).*
+
+# Step 10 — Conclusion
+
+**Result.** In `r nrow(d)` healthy adults at baseline, plasma IL-6 was `r round(b, 2)` NPX higher in older than in young adults (95% CI `r round(ci[1], 2)`–`r round(ci[2], 2)`; p = `r signif(p, 2)`), adjusted for BMI, sex and Olink batch. This corresponds to about `r round((2^b - 1) * 100)`% more IL-6. Adjusting for BMI reduced the age difference by about `r round((1 - age_effects$estimate[3] / age_effects$estimate[2]) * 100)`%, but did not remove it. The result was the same with all four IL-6 measurements, with additional adjustment for CMV, with a curved BMI effect, and without the most influential donor. **The hypothesis is supported.**
+
+**How this relates to the paper.** The paper reports no significant age difference in IL-6. Our analysis differs in several ways, so the two results do not directly contradict each other:
+
+- We test **one protein, chosen in advance**, at **one time point** with one sample per donor. The paper tested all proteins over all visits with a mixed model and corrected for multiple testing across all of them (Methods, "Olink analysis").
+- One prespecified test needs no multiple-testing correction. In part 3 we will see whether IL-6 still stands out when it is one of ~1300 tests, which links parts 2 and 3.
+- Extended Data Fig. 1a uses Spearman correlations over time, not a model adjusted for BMI and batch.
+
+**Limitations (for the Discussion)**
+
+- Observational data: we show an association between age group and IL-6, not that ageing causes it.
+- BMI may partly be a route from ageing to IL-6 (step 7), so "independent of BMI" means "at the same BMI".
+- Only two age bands (25–36 and 55–65): we cannot say anything about ages in between or above 65.
+- One time point: we do not use the repeated measurements (a mixed model over all Day 0 visits would be an extension).
+- The residuals are slightly right-skewed (step 6). The result held in every robustness check, but the p-value should not be read with more precision than it has.
+
+# Questions to expect at the defence
+
+- **Why a linear model and not a t-test?** A t-test compares two groups and cannot adjust for BMI, sex or batch. A linear model with only age group is the same as a t-test (model 1 in step 7); adding variables makes it multivariable.
+- **Why only Flu Year 1 Day 0?** One sample per donor → independent observations, no pseudoreplication. Before the vaccine → no vaccine effect on IL-6.
+- **Why is batch in the model?** Batch shifts the NPX values (part 1, step 7) and is unevenly spread over the age groups (step 3). Without it, a batch difference could look like an age difference.
+- **What does a coefficient of 0.5 mean?** 0.5 NPX higher on a log2 scale = 2^0.5 ≈ 1.41 times as much IL-6, so about 41% more, at the same BMI, sex and batch.
+- **Why this IL-6 copy?** Fewest values below the LOD and best agreement with the other copies; chosen before looking at the result, and the result is the same for all four (step 8).
+- **The paper found no effect, you do. Who is right?** Different question and design (step 10); part 3 shows what happens after multiple-testing correction.
+
+```{r session, include=FALSE}
+sessionInfo()
+```
