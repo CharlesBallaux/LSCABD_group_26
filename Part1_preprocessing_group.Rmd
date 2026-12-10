@@ -14,13 +14,13 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
                       fig.width = 9, fig.height = 4.2, dpi = 130)
 ```
 
-# Summary
+# Read this first (summary for the group)
 
-**Goal of part 1:** get the dataset ready for analysis, find and handle quality problems, and document every choice.
+**Goal of part 1** (slide 20): get the dataset ready for analysis, find and handle quality problems, and document every choice.
 
 **Principles used, so the preprocessing is unbiased and independent of any hypothesis:**
 
-1. **No filter uses the group labels** (age group, sex, CMV, visit). Filters only use technical information (detection limit, missingness). This keeps the feature filter of part 3 independent of the group labels, and it means the cleaned data can be used for *any* hypothesis we choose later.
+1. **No filter uses the group labels** (age group, sex, CMV, visit). Filters only use technical information (detection limit, missingness). This is what part 3 requires, and it means the cleaned data can be used for *any* hypothesis we choose later.
 2. **No invented values.** Missing values are explained, not imputed.
 3. **The exported data are not batch-corrected and not standardised.** Batch correction and z-scores are used for the PCA and heatmap only. For statistical tests, batch goes into the model as a covariate (explained in step 8).
 
@@ -29,22 +29,22 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
 | Step | Finding | Decision | Effect |
 |---|---|---|---|
 | 1 | Data and metadata IDs match, same order | none needed | 867 samples |
-| 1 | Values such as 23.968 appear when the CSV is opened in Excel | read CSVs in R, never via Excel | values correct |
+| 1 | Odd values on slide 7 come from Excel | read CSVs in R, never via Excel | values correct |
 | 2 | 96 donors, ~9 samples each | keep all samples here; choose time point/model per analysis | N = donors, not samples |
-| 2 | 2 BMI values of 0 (weight 0 kg): data-entry errors | set to NA before computing the median BMI per donor | median BMI changes for 1 donor (23.5 → 24) |
+| 2 | 2 BMI values of 0 (weight 0 kg): data-entry errors, noticed during part 2 | set to NA before computing the median BMI per donor | median BMI changes for 1 donor (23.5 → 24) |
 | 3 | 9 proteins appear under an old and a new name (same assay) | merge each pair | 1481 → 1472 proteins |
-| 4 | 21 proteins missing within one batch only (19 after the LOD filter) | not imputed | NA kept |
+| 4 | 21 proteins missing within one batch only | not imputed | NA kept |
 | 5 | 150 proteins > 50% below detection limit | removed (label-independent) | 1472 → 1322 proteins |
-| 6 | 5 samples outside a strict PCA cut-off (end of step 8), no technical sign of failure | keep all | 867 samples |
+| 6 | 5 samples outside a strict PCA cut-off (end of step 8), no technical sign of failure | keep all; sensitivity check in part 3 | 867 samples |
 | 7 | PCA: samples cluster by **batch**, not biology | — | batch = largest source of variation |
 | 8 | Batch partly confounded with age | batch as covariate in all models; no correction of exported data | |
 
 **Output files** (step 9): `npx_clean.csv` (867 samples × 1322 proteins, NPX), `metadata_clean.csv`, `removed_proteins.csv`, `flagged_samples.csv`.
 
-**Links with the later parts**
+**Planned checks for part 3 (don't forget):**
 
-- Parts 2 and 3 use only Flu Year 1 Day 0. None of the 5 flagged samples (end of step 8) is from that visit, so they do not affect those analyses.
-- The LOD cut-off (step 5) is varied (25% and 75%) as a sensitivity check in part 3, step 10.
+- Run part 3 a second time **without the flagged samples** (`flagged_samples.csv`, end of step 8) and check that the conclusions stay the same. → *Not needed: parts 2 and 3 use only Flu Year 1 Day 0, and none of the 5 flagged samples is from that visit (part 3, step 2).*
+- Repeat part 3 with LOD cut-offs of 25% and 75% (step 5). → *Done in part 3, step 10.*
 
 **Before running:** this .Rmd sits in the root of the repository; the three raw CSV files are in the `data/` folder. The output files of step 9 are also written to `data/`. All paths are relative to the .Rmd (R Markdown always knits from the folder the .Rmd is in), so no `setwd()` is needed and it runs on every computer.
 
@@ -112,7 +112,7 @@ round(npx[1:5, 1:6], 3)
 
 **Reading this:** 867 samples × 1481 protein columns; all checks pass. AARSD1 is around 2–3.
 
-**About decimal separators:** the file has 2.3968 for AARSD1 in the first sample, but Excel with a Belgian locale shows 23.968, because it reads `.` as a thousands separator. **Decision:** always read the CSVs in R (or Python).
+**About the odd values on slide 7** (AARSD1 = 23.968): the file has 2.3968. Excel in a Belgian setting reads `.` as a thousands separator. **Decision:** always read the CSVs in R (or Python).
 
 **About NPX** (paper, Methods "Olink analysis"):
 
@@ -124,11 +124,11 @@ round(npx[1:5, 1:6], 3)
 
 # Step 2 — Study design and the real N
 
-**Why:** repeated samples of one person are not independent (pseudoreplication). We need the number of **people**, and how they are spread over groups and visits. We also check whether the groups are balanced on sex, CMV and BMI, because an imbalance can confound any comparison.
+**Why:** repeated samples of one person are not independent (pseudoreplication, lesson 1). We need the number of **people**, and how they are spread over groups and visits. We also check whether the groups are balanced on sex, CMV and BMI, because an imbalance can confound any comparison (lesson 1).
 
 ## BMI check: impossible values
 
-**What we noticed.** In part 2 we use the **median BMI per donor** over all visits, and we wanted to show that BMI is stable within a person. So we computed, for every donor, the standard deviation (SD) of their BMI over all their visits:
+**What we noticed.** This check was added after a first version of this file. In part 2 we use the **median BMI per donor** over all visits, and we wanted to show that BMI is stable within a person. So we computed, for every donor, the standard deviation (SD) of their BMI over all their visits:
 
 - **What this SD means:** how much one person's BMI moves up and down from visit to visit. An SD of 0 means the same BMI at every visit; an SD of 1 means it typically differs about 1 BMI unit from that person's average.
 - **The median of these SDs** (one value per donor) tells how stable BMI is for a *typical* person.
@@ -200,7 +200,7 @@ data.frame(version = c("before (with the zeros)", "after (zeros set to NA)"),
 
 - **The median SD barely changes** (0.71 → 0.70). Two donors out of 96 hardly move a median. This is the number that shows BMI is stable within a person, so the choice of the median BMI per donor in part 2 still stands.
 - **The maximum drops from 8.84 to 4.31**, and now belongs to BR2052, because of the suspicious 24 above. Only if that value were also removed would the maximum be a real change (BR1048, 3.03).
-- **Conclusion:** the maximum is not a measure of how stable BMI is, because a single entry error decides it. It is useful as an **error detector**: a high value means "look at this donor". That is how we found these two zeros.
+- **Lesson:** the maximum is not a measure of how stable BMI is, because a single entry error decides it. It is useful as an **error detector**: a high value means "look at this donor". That is how we found these two zeros.
 - **Effect on the rest:** the median BMI changes for one donor only (BR1013: 23.5 → 24). In part 2 the age effect stays the same (0.501 NPX before and after).
 
 ## Design numbers
@@ -270,13 +270,13 @@ pD <- meta %>% count(sample.visitName, subject.ageGroup) %>%
 - **Sex:** 57% women in both groups, balanced.
 - **CMV:** 53% positive in older vs 39% in young adults, a moderate imbalance: worth adjusting for when comparing age groups.
 - **BMI:** about 1.8 kg/m² higher in older adults on average; relevant for any model where BMI could affect the outcome.
-- **Visits:** Flu Year 1 and Flu Year 2 (vaccination: day 0, 7, 90), Immune Variation (same rhythm, **without** vaccination; paper Fig. 1a) and irregular stand-alone visits.
+- **Visits:** Flu Year 1 and Flu Year 2 (vaccination: day 0, 7, 90), Immune Variation (same rhythm; the paper's design figure suggests a series **without** vaccine, to check in Fig. 1a) and irregular stand-alone visits.
 - **Stand-alone visits are unbalanced by age**: all 14 Flu Year 1 stand-alone samples are from older adults. Leave them out of age comparisons.
 - **Flu Year 1 Day 0** has 92 samples from 92 different donors: one sample per person, before any vaccine.
 
 **Decision:** keep all 867 samples in the cleaned data. Each later analysis must handle the repeated samples itself: one time point per donor (e.g. Flu Year 1 Day 0), an average per donor, or a mixed model.
 
-**Variable types**
+**Variable types (slide 20, question 1)**
 
 | Type | Meaning | Variables |
 |---|---|---|
@@ -293,10 +293,10 @@ Watch out: **batch IDs look like numbers but are nominal** (codes, not quantitie
 
 **What the code does (detecting the duplicates from the data)**
 
-- Block 1 searches the annotation for Olink IDs that occur more than once (`duplicated()` is TRUE for every repeat).
-- Block 2 checks per pair in how many samples **both** names have a value, and in how many **neither** has one. Both = 0 and neither = 0 means the two names fill complementary halves of the data: one assay under two names.
-- Block 3 shows in which batches each name has values.
-- Block 4 builds the old → new mapping from the data: the name measured in fewer samples (only the first batch) is the old name. Nothing is typed in by hand.
+- Part 1 searches the annotation for Olink IDs that occur more than once (`duplicated()` is TRUE for every repeat).
+- Part 2 checks per pair in how many samples **both** names have a value, and in how many **neither** has one. Both = 0 and neither = 0 means the two names fill complementary halves of the data: one assay under two names.
+- Part 3 shows in which batches each name has values.
+- Part 4 builds the old → new mapping from the data: the name measured in fewer samples (only the first batch) is the old name. Nothing is typed in by hand.
 
 ```{r detect-duplicates}
 batch <- meta$olink_batch_id
@@ -366,13 +366,13 @@ X <- X[, !colnames(X) %in% names(old_to_new)]
 cat("proteins:", ncol(X), "| missing values before:", sum(is.na(npx)), "| after:", sum(is.na(X)), "\n")
 ```
 
-**Decision:** merge each pair under the current gene name → **1472 proteins**, exactly the number in the paper. Removing both names instead would lose 9 real proteins. The merge also removes about 75% of all missing values.
+**Decision:** merge each pair under the current gene name → **1472 proteins**, exactly the number in the paper. Removing both names instead would lose 8 real proteins. The merge also removes about 75% of all missing values.
 
 *Note:* CXCL8, IL6 and TNF appear 4 times with **different** Olink IDs (one assay per panel). Those are real repeated measurements, already counted in the 1472. They are kept; whoever uses one of them later should state which panel's version is used.
 
 # Step 4 — Missing values: where and why
 
-**Why:** the type of missingness decides how to handle it (MCAR, MAR or MNAR).
+**Why:** the type of missingness decides how to handle it (lesson 2: MCAR, MAR, MNAR).
 
 **What the code does:** `colSums(is.na(X)) > 0` finds proteins with at least one missing value; for those, the % missing **per batch** is drawn as a heatmap.
 
@@ -461,9 +461,9 @@ cat("removed:", length(removed_lod), "| kept:", ncol(Xf), "\n")
 1. **Majority rule:** every kept protein has a real measurement in at least half of the samples, so its median is a real value, not noise.
 2. **Design argument:** the age groups are close to half/half (450 vs 417 samples). A protein detectable in only one age group is below the LOD in about 50% of samples. 50% is the strictest cut-off that still keeps such a protein; a stricter one (25%, 40%) would remove exactly the proteins with the largest group differences.
 3. **A looser cut-off** (75%) keeps proteins measured in only a quarter of the samples: mostly noise, and more tests to correct for in part 3.
-4. **Label-independent:** the filter uses only the LOD, no group labels, so it does not favour any later hypothesis. The most extreme values in the file (IL5 up to +14, IL13 up to +12) disappear with it.
+4. **Label-independent:** the filter uses only the LOD, no group labels, so it does not favour any later hypothesis (required in part 3). The most extreme values in the file (IL5 up to +14, IL13 up to +12) disappear with it.
 
-**Limitation:** because there is no natural gap, results may depend on the cut-off. This is checked in part 3 (step 10), where the analysis is repeated at 25% and 75%.
+**Limitation:** because there is no natural gap, results may depend on the cut-off. Planned check: repeat the part 3 analysis at 25% and 75%.
 
 # Step 6 — Sample quality
 
@@ -493,7 +493,7 @@ summary(meta[, c("pct_below_lod", "n_missing_npx")])
 
 # Step 7 — Standardisation and PCA
 
-**Why:** to see whether samples cluster by the **biology** we care about or by a **technical** factor. A PCA summarises all proteins in a few axes and shows the main sources of variation.
+**Why:** slide 20 asks whether samples cluster by the **biology** we care about or by a **technical** factor. A PCA summarises all proteins in a few axes and shows the main sources of variation.
 
 **Normalised ≠ standardised.** The data are normalised (step 1) but **not standardised**: each protein still has its own mean and spread. For a PCA we standardise each protein (z-score: mean 0, SD 1), otherwise proteins with a large spread dominate. This is done **only for the PCA and heatmap**; the exported data stay in NPX.
 
@@ -598,7 +598,7 @@ strip / hm + plot_layout(heights = c(0.12, 1))
 
 Even after the producer's normalisation, a strong **batch effect** remains: it is the largest source of variation in the data.
 
-*Note:* the proteins loading highest on PC1 are mostly intracellular (e.g. MIF, PEBP1, GLOD4, CIAPIN1). In plasma data such a group can reflect sample handling (cell contents leaking into plasma) rather than biology.
+*To verify (beyond the course material):* the proteins loading highest on PC1 are mostly intracellular (e.g. MIF, PEBP1, GLOD4, CIAPIN1). In Olink plasma data such a group often reflects sample handling (cell contents leaking into plasma) rather than biology.
 
 ```{r loadings}
 head(sort(pca$rotation[, 1], decreasing = TRUE), 10)
@@ -606,7 +606,7 @@ head(sort(pca$rotation[, 1], decreasing = TRUE), 10)
 
 # Step 8 — Batch effect and confounding: what now?
 
-**Why:** a batch effect is only harmless if batch is independent of the groups we want to compare. If it is not, a group difference can partly be a batch difference (confounding).
+**Why:** a batch effect is only harmless if batch is independent of the groups we want to compare. If it is not, a group difference can partly be a batch difference (confounding, lesson 1).
 
 **What the code does:** the share of young and older samples per batch (`position = "fill"` makes each bar 100%; dashed line = overall share), and a table of batch × draw year.
 
@@ -652,13 +652,13 @@ Correcting the data first and then testing on it has two problems: the test does
 
 ## Outlier check: samples far from the rest
 
-**Why:** a sample can look normal on the quality columns (step 6) but still have an unusual protein profile overall, for example after bad handling of the tube. Outliers should be investigated, but only removed with a reason, because an unusual sample can also be real biology.
+**Why:** a sample can look normal on the quality columns (step 6) but still have an unusual protein profile overall, for example after bad handling of the tube. Lesson 2: look into outliers, but only remove them with a reason, because an unusual sample can also be real biology.
 
 **The rule**
 
 1. Use the PCA **after batch centring** (above), so no sample looks unusual just because of its batch.
 2. For each sample, compute its distance from the centre on PC1–PC5, with each PC scaled to SD 1.
-3. Flag a sample if that distance is above the 99.9% cut-off of a χ² distribution with 5 degrees of freedom (`qchisq(0.999, 5)` ≈ 20.5). *(Because PCs are uncorrelated, this distance is the Mahalanobis distance, which follows a χ² distribution for normally distributed data.)*
+3. Flag a sample if that distance is above the 99.9% cut-off of a χ² distribution with 5 degrees of freedom (`qchisq(0.999, 5)` ≈ 20.5). *(Beyond the course material: because PCs are uncorrelated, this distance is the Mahalanobis distance, which follows a χ² distribution for normally distributed data.)*
 4. For each flagged sample, look for a **technical** sign of failure: a high % of proteins below the LOD, or missing values.
 
 **What the code does:** `scale()` gives every PC score SD 1; `rowSums(sc^2)` adds up the squared scores per sample (the distance); `qchisq()` gives the cut-off. Plot A shows the flagged samples (orange) on the batch-centred PCA; their IDs are in the table below the plots, B the distribution of the distance, C where the flagged samples sit among all samples for % below LOD.
@@ -696,7 +696,7 @@ flag_tbl
 
 **Reading this:** `r nrow(flag_tbl)` samples are above the cut-off. By chance alone you would expect about `r round(0.001 * nrow(sc), 1)`; real data usually have heavier tails than a normal distribution, which is why flagged samples are checked rather than removed automatically. The flagged samples have `r min(flag_tbl$pct_below_lod)`–`r max(flag_tbl$pct_below_lod)`% of proteins below the LOD, inside the range of all samples (`r min(meta$pct_below_lod)`–`r max(meta$pct_below_lod)`%), and they come from `r length(unique(flag_tbl$subject.subjectGuid))` different donors and `r length(unique(flag_tbl$olink_batch_id))` batches. Flu Year 1 Day 0 samples among them: `r sum(flag_tbl$sample.visitName == "Flu Year 1 Day 0")`. So there is no technical sign of a failed measurement.
 
-**Decision:** keep all **867 samples**. Removing them without a technical reason would remove possibly real biological variation, and a handful of samples hardly changes a model fitted on hundreds. None of them is from Flu Year 1 Day 0, the visit used in parts 2 and 3, so they do not affect those analyses. They are saved as `flagged_samples.csv` (step 9).
+**Decision:** keep all **867 samples**. Removing them without a technical reason would remove possibly real biological variation, and a handful of samples hardly changes a model fitted on hundreds. **Sensitivity check:** part 3 is run a second time without these samples (saved as `flagged_samples.csv` in step 9). If the conclusions stay the same, the choice does not matter.
 
 # Step 9 — Summary and output files
 
@@ -705,7 +705,7 @@ flag_tbl
 - `npx_clean.csv`: the filtered matrix (merged names + LOD filter). **NPX scale, not standardised, not batch-corrected, `NA` kept.** First column = `sample_kit_id`.
 - `metadata_clean.csv`: the metadata in the same sample order, with the donor median BMI added (`bmi_donor_median`).
 - `removed_proteins.csv`: every removed protein and the reason, for the Methods section.
-- `flagged_samples.csv`: the samples flagged by the outlier check (end of step 8), kept in the data, for reference.
+- `flagged_samples.csv`: the samples flagged by the outlier check (end of step 8), kept in the data, for the sensitivity check in part 3.
 - In R, convert categorical columns with `factor()` when you load the metadata later (e.g. batch, sex, CMV, age group); written to CSV they become text again.
 
 ```{r save}
@@ -733,9 +733,9 @@ table(removed$reason == "> 50% of samples below LOD")
 | BMI check | 2 impossible BMI values (0, with weight 0 kg) set to NA; 1 suspicious value (BR2052) reported, kept | median BMI per donor robust |
 | Design | 96 donors, ~9 samples each | handle repeated samples per analysis |
 | Renamed assays | merge 9 old/new name pairs | 1481 → 1472 proteins |
-| Batch-wise missing values | not imputed (MAR on batch) | `NA` kept (21 proteins; 19 after the LOD filter) |
+| Batch-wise missing values | not imputed (MAR on batch) | `NA` kept in 21 proteins |
 | LOD filter | > 50% below LOD removed, label-independent | 1472 → 1322 proteins |
-| Sample QC | 5 samples flagged by a PCA cut-off, no technical sign of failure | 867 samples kept |
+| Sample QC | 5 samples flagged by a PCA cut-off, no technical sign of failure | 867 samples kept; sensitivity check in part 3 |
 | Normalisation / log2 | already done by the producer | not repeated |
 | Standardisation | only for PCA and heatmap | exported data in NPX |
 | Batch effect | strong, partly confounded with age | covariate in models; correction only for figures |
@@ -744,9 +744,9 @@ table(removed$reason == "> 50% of samples below LOD")
 
 # Notes on alternative choices
 
-These alternatives were considered and not used.
+These choices were considered and not used; worth knowing for the defence.
 
-- **Removing both names of the duplicate pairs** instead of merging: loses 9 real proteins (ADGRE5, CCN4, CCN5, CEP20, CEP43, DARS1, GOLM2, HARS1, IRAG2), because the two names are complementary halves of one assay.
+- **Removing both names of the duplicate pairs** instead of merging: loses 8 real proteins (ADGRE5, CCN4, CCN5, CEP20, DARS1, GOLM2, HARS1, IRAG2), because the two names are complementary halves of one assay.
 - **k-NN or mean imputation** of the remaining `NA`: the missing values are whole batches, not scattered gaps, so imputed values would be invented and would carry that batch's shift.
 - **Exporting batch-corrected and z-scored data** as input for tests: makes p-values too optimistic, can remove or protect effects depending on the correction design, loses the NPX scale (coefficients in SD units instead of log2 units), and causes data leakage if used before a train/test split.
 - **A different LOD cut-off** (25% or 75%): defensible too; the sensitivity table in step 5 shows how many proteins each removes. There is no natural gap in the LOD distribution and the paper states no cut-off, so 50% rests on the arguments in step 5, with a sensitivity check in part 3.
