@@ -1,0 +1,446 @@
+---
+title: "Part 3 — Multiple testing: which proteins differ with age?"
+subtitle: "LSABD group project · Olink-age dataset (Gong et al., Nature 2025)"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: flatly
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 4.2, dpi = 130)
+```
+
+# Summary
+
+**Goal of part 3:** perform a statistical test on **at least 20 features** (here: proteins), with one contrast and one model per feature, remove uninformative features with a criterion that does **not** use the group labels, correct for multiple testing, visualise the results and interpret them correctly.
+
+**"At least 20 features" does not mean 20 variables in one model.** It means: run the *same* test on at least 20 different proteins, each with its own model and its own p-value. We do it for all usable proteins (step 3).
+
+**Question.** Which plasma proteins differ between older (55–65 y) and young (25–36 y) adults at baseline (Flu Year 1 Day 0), adjusted for BMI, sex and Olink batch?
+
+This is exactly the model of part 2, applied to every protein instead of only IL-6. So parts 2 and 3 tell one story: part 2 tests one protein chosen in advance, part 3 shows where IL-6 stands among all proteins.
+
+**Decisions at a glance**
+
+| Choice | Decision | Why |
+|---|---|---|
+| Samples | the same 86 donors as part 2 (Flu Year 1 Day 0, BMI known) | one sample per donor → independent observations; same N as part 2 |
+| Contrast | older vs young adults | the age effect, as in part 2 |
+| Model per protein | `protein ~ age_group + BMI + sex + batch` | same model as part 2; batch corrected once, in the model |
+| Feature filter (label-free) | part 1 LOD filter (1322 proteins) + remove proteins with missing values at this visit | uses only missingness, never age group |
+| Method | limma: `lmFit` → `eBayes` → `topTable` | a standard method for differential analysis; empirical Bayes stabilises the per-protein variance |
+| Correction | Benjamini-Hochberg, FDR 5% | suited to exploratory research; Bonferroni shown for comparison |
+| Figures | p-value histogram (check), volcano plot (report) | diagnostic check and main result |
+| Sensitivity checks | without BMI; LOD cut-off 25% and 75% | the two choices most likely to change the result |
+
+**Flagged samples:** none of the 5 samples flagged by the outlier check of part 1 is from Flu Year 1 Day 0 (step 2), so they are not part of this analysis.
+
+**Before running:** run part 1 first (it writes the cleaned files to `data/`). This file sits in the root of the repository, like parts 1 and 2. It needs the packages `limma` (install once: `install.packages("BiocManager")`, then `BiocManager::install("limma")`) and `ggrepel` (`install.packages("ggrepel")`).
+
+# Step 0 — Setup
+
+**What the code does:** loads the packages, sets the folders in one place, and uses the same colours as parts 1 and 2: blue = higher in **older** adults, orange = higher in **young** adults.
+
+- `limma`: a package for differential analysis with linear models.
+- `ggrepel`: places protein names in the volcano plot so they don't overlap.
+
+```{r packages}
+library(readr); library(dplyr); library(tidyr); library(ggplot2); library(patchwork); library(scales)
+library(limma)     # BiocManager::install("limma")
+library(ggrepel)   # install.packages("ggrepel")
+
+data_dir    <- "data"      # input: raw data + output files of part 1
+fig_dir     <- "figures"   # output: figures for the report
+results_dir <- "results"   # output: result tables
+dir.create(fig_dir, showWarnings = FALSE); dir.create(results_dir, showWarnings = FALSE)
+
+age_cols <- c(`Older Adult` = "#257de0", `Young Adult` = "#f47230")
+theme_set(theme_minimal(base_size = 11) +
+          theme(panel.grid.minor = element_blank(),
+                plot.title = element_text(face = "bold", size = 12),
+                plot.title.position = "plot", legend.position = "bottom"))
+```
+
+# Step 1 — Load the data
+
+**What the code does:** reads the cleaned output of part 1 (`npx_clean.csv`, `metadata_clean.csv`, `flagged_samples.csv`) and the protein annotation. `stopifnot()` stops the script if the samples in the protein file and the metadata are not in the same order.
+
+```{r load}
+npx     <- read_csv(file.path(data_dir, "npx_clean.csv"))
+meta    <- read_csv(file.path(data_dir, "metadata_clean.csv"))
+ann     <- read_csv(file.path(data_dir, "protein_annotation.csv"))
+flagged <- read_csv(file.path(data_dir, "flagged_samples.csv"))
+
+stopifnot(all(npx$sample_kit_id == meta$sample_kit_id))
+dim(npx)
+```
+
+# Step 2 — The samples: same 86 donors as part 2
+
+**Why:** at Flu Year 1 Day 0 every donor has exactly one sample, so the observations are independent (no pseudoreplication). We use the same donors as in part 2, so both parts are directly comparable.
+
+**What the code does**
+
+- `sel` is TRUE for the samples we keep: the baseline visit, with a known BMI.
+- `transmute()` keeps the variables of the model and gives them short names; `factor(..., levels = ...)` sets **young adults** as the reference group, so a positive effect means "higher in older adults".
+- `bmi_c` is BMI centred on its mean (as in part 2).
+- The last line counts how many of the 5 samples flagged in part 1 are in this selection.
+
+```{r samples}
+sel <- meta$sample.visitName == "Flu Year 1 Day 0" & !is.na(meta$bmi_donor_median)
+
+m <- meta[sel, ] %>%
+  transmute(sample_kit_id,
+            donor     = subject.subjectGuid,
+            age_group = factor(subject.ageGroup, levels = c("Young Adult", "Older Adult")),
+            sex       = factor(subject.biologicalSex, levels = c("Female", "Male")),
+            cmv       = factor(cmv_status, levels = c("Negative", "Positive")),
+            batch     = factor(olink_batch_id),
+            bmi       = bmi_donor_median) %>%
+  droplevels() %>%
+  mutate(bmi_c = bmi - mean(bmi))
+
+stopifnot(!any(duplicated(m$donor)))   # one sample per donor
+table(m$age_group)
+cat("flagged samples (part 1) in this selection:", sum(flagged$sample_kit_id %in% m$sample_kit_id), "\n")
+```
+
+**Reading this:** `r nrow(m)` donors (`r sum(m$age_group == "Older Adult")` older, `r sum(m$age_group == "Young Adult")` young), the same as in part 2. None of the flagged samples of part 1 is in this selection.
+
+# Step 3 — Which proteins are tested? (label-free filter)
+
+**Why:** uninformative features are removed **before** testing, with a criterion that does not depend on the group labels. If we kept only proteins that "look different between young and old", we would already have done half of the test, and the corrected p-values would be too optimistic.
+
+Two label-free filters are applied:
+
+1. **Detection limit (part 1, step 5):** proteins with more than 50% of samples below the LOD were already removed (1472 → 1322).
+2. **Missing values at this visit:** limma (like `lm()`) would fit those proteins on fewer donors. Here the missing values all sit in one batch, which contains mostly young adults, so the comparison for those proteins would be unbalanced. We leave them out.
+
+**What the code does**
+
+- `t()` **transposes** the matrix: limma wants **proteins in rows and samples in columns** (the usual omics layout), while our file has samples in rows.
+- `rowSums(is.na(...))` counts the missing values per protein.
+- The table shows, for each protein with missing values, how many are missing and in which batch.
+
+```{r filter}
+X_all <- t(as.matrix(npx[sel, -1]))      # proteins x samples
+colnames(X_all) <- m$sample_kit_id
+
+n_na <- rowSums(is.na(X_all))
+na_prot <- names(n_na)[n_na > 0]
+data.frame(protein = na_prot,
+           missing = n_na[na_prot],
+           of_samples = ncol(X_all),
+           batch_of_missing = sapply(na_prot, function(p) paste(unique(m$batch[is.na(X_all[p, ])]), collapse = ", ")),
+           row.names = NULL)
+
+X <- X_all[n_na == 0, ]
+cat("proteins after LOD filter (part 1):", nrow(X_all),
+    "| removed for missing values:", length(na_prot),
+    "| tested:", nrow(X), "\n")
+```
+
+**Reading this:** only `r length(na_prot)` proteins have missing values at this visit, all in batch `r paste(unique(unlist(lapply(na_prot, function(p) as.character(m$batch[is.na(X_all[p, ])])))), collapse = ", ")`. (In part 1, 19 proteins had batch-bound missing values over all visits; 13 of them are missing only in batch Q-04064, which has no samples at this visit, so they are complete here.) **We test `r nrow(X)` proteins.** This number goes in the report.
+
+# Step 4 — The design matrix
+
+**Why:** limma fits one linear model per protein. The **design matrix** tells limma which variables are in the model, in the form of numbers. It is built with the same formula as part 2.
+
+**What the code does:** `model.matrix()` turns the formula into a table with one row per sample and one column per coefficient:
+
+- `(Intercept)`: always 1;
+- `age_groupOlder Adult`: 1 for older, 0 for young adults → **the coefficient we test**;
+- `bmi_c`: centred BMI (a number);
+- `sexMale`: 1 for men, 0 for women;
+- `batch...`: one 0/1 column per batch except the reference batch (as explained in part 2, step 5).
+
+Batch is in the design as a "blocking" factor. The data themselves are not batch-corrected, so batch is corrected **once** (correcting the data first and then adding batch to the model would correct twice).
+
+```{r design}
+design <- model.matrix(~ age_group + bmi_c + sex + batch, data = m)
+colnames(design)
+head(design, 4)
+stopifnot(all(rownames(design) == seq_len(nrow(m))))   # rows follow the order of m (= columns of X)
+```
+
+# Step 5 — Fit the models and correct for multiple testing
+
+**What the code does** (the limma steps)
+
+1. `lmFit(X, design)`: fits the linear model `protein ~ age_group + bmi_c + sex + batch` for every protein at once.
+2. `eBayes(fit)`: the empirical Bayes step. Each protein's variance estimate is pulled ("shrunk") a little towards the average variance of all proteins. This borrows information across proteins and makes the per-protein tests more stable. The result is a **moderated t-statistic** per protein.
+3. `topTable(fit, coef = "age_groupOlder Adult", number = Inf, adjust.method = "BH")`: the results for the age coefficient for **all** proteins (`number = Inf`), with Benjamini-Hochberg-adjusted p-values, sorted by p-value.
+4. We count the proteins with an adjusted p-value (FDR) below 5%, and compare with Bonferroni via `p.adjust()`.
+
+**Columns of the table**
+
+| Column | Meaning |
+|---|---|
+| `logFC` | difference older − young in NPX (log2 scale), adjusted for BMI, sex, batch. +1 = twice as much protein in older adults |
+| `AveExpr` | mean NPX of that protein over all samples |
+| `t` | moderated t-statistic |
+| `P.Value` | raw p-value (one test) |
+| `adj.P.Val` | Benjamini-Hochberg-adjusted p-value (= FDR) |
+| `B` | log-odds that the protein is truly different (not used) |
+
+```{r limma}
+fit <- lmFit(X, design)
+fit <- eBayes(fit)
+
+res <- topTable(fit, coef = "age_groupOlder Adult", number = Inf,
+                adjust.method = "BH", sort.by = "P")
+res$protein <- rownames(res)
+res$panel   <- ann$panel[match(res$protein, ann$protein)]
+res$rank    <- seq_len(nrow(res))
+
+head(res[, c("protein", "panel", "logFC", "AveExpr", "t", "P.Value", "adj.P.Val")], 15) %>%
+  mutate(across(c(logFC, AveExpr, t), \(x) round(x, 2)),
+         across(c(P.Value, adj.P.Val), \(x) format(signif(x, 2), scientific = TRUE)))
+
+counts <- data.frame(
+  criterion = c("raw p < 0.05 (no correction)", "FDR < 5% (Benjamini-Hochberg)", "Bonferroni < 0.05"),
+  proteins  = c(sum(res$P.Value < 0.05), sum(res$adj.P.Val < 0.05),
+                sum(p.adjust(res$P.Value, method = "bonferroni") < 0.05)),
+  higher_in_older = c(sum(res$P.Value < 0.05 & res$logFC > 0), sum(res$adj.P.Val < 0.05 & res$logFC > 0),
+                      sum(p.adjust(res$P.Value, "bonferroni") < 0.05 & res$logFC > 0)),
+  higher_in_young = c(sum(res$P.Value < 0.05 & res$logFC < 0), sum(res$adj.P.Val < 0.05 & res$logFC < 0),
+                      sum(p.adjust(res$P.Value, "bonferroni") < 0.05 & res$logFC < 0)))
+counts
+n_sig <- sum(res$adj.P.Val < 0.05)
+```
+
+**Reading this**
+
+- At **FDR 5%**, `r n_sig` of the `r nrow(res)` proteins differ between older and young adults: `r counts$higher_in_older[2]` higher in older adults, `r counts$higher_in_young[2]` higher in young adults. Most age-related proteins *increase* with age, as in the paper.
+- **What FDR 5% means for this list:** among the `r n_sig` proteins we call significant, we expect about 5% to be false positives, so roughly `r round(0.05 * n_sig)` proteins. It does **not** mean that each protein has a 5% chance of being wrong, and we cannot tell *which* ones are the false positives.
+- **Without correction**, `r counts$proteins[1]` proteins would have p < 0.05. If age had no effect at all, we would still expect about `r round(0.05 * nrow(res))` of them (5% of `r nrow(res)`) by chance alone; that is why the correction is needed.
+- **Bonferroni** (controls the chance of even one false positive) keeps only `r counts$proteins[3]`. It is meant for situations where no false positive is acceptable, such as clinical trials; for this exploratory question FDR is the better fit.
+
+# Step 6 — Check: the p-value histogram
+
+**Why:** a quick check of the whole analysis. If **no** protein differed with age, the raw p-values would be spread evenly between 0 and 1 (a flat histogram). True differences add a peak near 0. A strange shape (for example a peak near 1, or a bump in the middle) would point to a problem in the model.
+
+**What the code does:** a histogram of the `r nrow(res)` raw p-values in bins of 0.05. The dashed line is the height expected if no protein differed (`r nrow(res)` / 20 per bin).
+
+```{r pvalue-hist, fig.height = 3.4, fig.width = 6}
+p_hist <- ggplot(res, aes(P.Value)) +
+  geom_histogram(breaks = seq(0, 1, by = 0.05), fill = "grey60", colour = "white") +
+  geom_hline(yintercept = nrow(res) / 20, linetype = "dashed") +
+  labs(title = "Raw p-values for the age effect",
+       x = "raw p-value", y = "proteins")
+p_hist
+```
+
+**Reading this:** the histogram has a tall peak near 0 and is flat over the rest of the range. That is the healthy shape: a large group of proteins really differs with age, and the rest behave like "no effect" (evenly spread p-values). The flat part lies **below** the dashed line because the line assumes that *no* protein differs at all; the proteins that do differ have moved from the flat part into the peak. There is no peak near 1 and no bump in the middle, so there is no sign that the model is wrong.
+
+# Step 7 — Volcano plot
+
+**Why:** the standard figure for a differential analysis. It shows two things for every protein at once: **how large** the difference is (x-axis) and **how strong the evidence** is (y-axis).
+
+**How to read it**
+
+- Each dot is one protein.
+- **x-axis:** logFC, the age difference in log2 units (adjusted). Right = higher in older adults, left = higher in young adults. +1 means twice as much protein.
+- **y-axis:** −log10 of the raw p-value. Higher = stronger evidence. p = 0.01 → 2, p = 0.0001 → 4.
+- **Colour:** significant at FDR 5% (blue = higher in older, orange = higher in young); grey = not significant.
+- **Dashed line:** the raw p-value of the least significant protein that still passes FDR 5%. Everything above it is significant after correction.
+
+**What the code does**
+
+- `case_when()` gives each protein a category for the colour.
+- `geom_text_repel()` (package ggrepel) writes the names of the 12 proteins with the smallest p-value, plus IL-6 (our part 2 protein), without overlapping.
+
+```{r volcano, fig.height = 5.5, fig.width = 8}
+res <- res %>%
+  mutate(direction = case_when(adj.P.Val < 0.05 & logFC > 0 ~ "Higher in older adults",
+                               adj.P.Val < 0.05 & logFC < 0 ~ "Higher in young adults",
+                               TRUE                         ~ "Not significant"),
+         direction = factor(direction, levels = c("Higher in older adults", "Higher in young adults", "Not significant")))
+
+p_threshold <- max(res$P.Value[res$adj.P.Val < 0.05])
+labels <- res %>% filter(rank <= 12 | protein == "IL6_OID20911") %>%
+  mutate(label = ifelse(protein == "IL6_OID20911", "IL-6", protein))
+
+volcano <- ggplot(res, aes(logFC, -log10(P.Value), colour = direction)) +
+  geom_point(alpha = 0.7, size = 1.4) +
+  geom_hline(yintercept = -log10(p_threshold), linetype = "dashed", colour = "grey40") +
+  geom_vline(xintercept = 0, colour = "grey80") +
+  geom_text_repel(data = labels, aes(label = label), size = 3.2, colour = "black",
+                  max.overlaps = Inf, min.segment.length = 0, seed = 1) +
+  scale_colour_manual(values = c(`Higher in older adults` = "#257de0",
+                                 `Higher in young adults` = "#f47230",
+                                 `Not significant` = "grey78"), name = NULL) +
+  labs(title = "Plasma proteins associated with age",
+       subtitle = paste0(nrow(res), " proteins tested; ", n_sig, " significant at FDR 5% (dashed line)"),
+       x = "log2 fold change, older vs young (adjusted for BMI, sex and batch)",
+       y = expression(-log[10]~"(p-value)"))
+volcano
+```
+
+**Reading this:** the plot is clearly asymmetric: many more proteins are higher in older adults (right) than in young adults (left). The strongest signals are CXCL17, LTBP2, WNT9A and EDA2R. Some proteins have large fold changes (CGA, CXCL17: more than twice as much in older adults). IL-6 lies above the dashed line, so it is significant after correction, but it is far from the strongest age signal.
+
+# Step 8 — IL-6 in part 3: the link with part 2
+
+**Why:** in part 2 we tested IL-6 as one protein chosen in advance. Here it is one of `r nrow(res)` tests. Does it still stand out after the correction for multiple testing?
+
+**What the code does**
+
+- The first table shows the four IL-6 measurements (one per Olink panel), with their rank among all proteins.
+- The second table compares the age effect of IL-6 from limma with the `lm()` of part 2. The **estimate** must be identical (it is the same linear model). The **p-value** differs slightly, because limma uses the moderated variance from `eBayes`.
+
+```{r il6}
+res %>% filter(grepl("^IL6_OID", protein)) %>%
+  transmute(protein, panel, rank, logFC = round(logFC, 3),
+            P.Value = signif(P.Value, 2), adj.P.Val = signif(adj.P.Val, 2))
+
+lm_il6 <- lm(X["IL6_OID20911", ] ~ age_group + bmi_c + sex + batch, data = m)
+data.frame(method = c("lm() (part 2)", "limma (part 3)"),
+           age_effect = round(c(coef(lm_il6)["age_groupOlder Adult"], res["IL6_OID20911", "logFC"]), 4),
+           p_value = signif(c(coef(summary(lm_il6))["age_groupOlder Adult", 4], res["IL6_OID20911", "P.Value"]), 2))
+il6_adj <- res["IL6_OID20911", "adj.P.Val"]
+```
+
+**Reading this**
+
+- The age effect of IL-6 is exactly the same in limma and in part 2 (`r round(res["IL6_OID20911", "logFC"], 3)` NPX). This is also a check that the design matrix is correct.
+- **After correction for `r nrow(res)` tests, IL-6 (Neurology copy) remains significant** (FDR = `r signif(il6_adj, 2)`; rank `r res["IL6_OID20911", "rank"]` of `r nrow(res)`). So the part 2 result is not a fluke of testing only one protein.
+- Two of the four IL-6 copies pass FDR 5%, two do not (FDR 0.05–0.09). Their age effects all point the same way and are similar in size; the difference is in the strength of the evidence, which is lower for the noisier copies (part 2, step 2).
+- IL-6 is **not** among the strongest age signals: about `r res["IL6_OID20911", "rank"] - 1` proteins have a smaller p-value. Ageing in this cohort is not mainly an inflammation story.
+
+# Step 9 — Comparison with the paper
+
+**Why:** check whether the top results make sense. The paper analysed **the same visit** (Flu Year 1 Day 0) with a mixed model (lme4) and multiple-testing correction (Fig. 1b), using `NPX ~ age group + CMV + sex` on "bridged" NPX values (Methods, "Olink analysis"). It reports **69 proteins** (65 higher, 4 lower in older adults) and names CXCL17, WNT9A and GDF15 as known markers of ageing.
+
+**What the code does**
+
+- The first table looks up the three markers named in the paper.
+- Then the paper's own adjustment variables (age group, CMV, sex; no BMI, no batch) are used on our data, on all 92 donors of this visit (BMI is not needed in that model). `age_test()` is a small helper that runs the limma steps for a given data matrix and design and returns the results for the age coefficient.
+
+```{r paper}
+res %>% filter(protein %in% c("CXCL17", "WNT9A", "GDF15")) %>%
+  transmute(protein, rank, logFC = round(logFC, 2), adj.P.Val = signif(adj.P.Val, 2))
+
+age_test <- function(X, design) {
+  topTable(eBayes(lmFit(X, design)), coef = "age_groupOlder Adult",
+           number = Inf, adjust.method = "BH")
+}
+
+sel92 <- meta$sample.visitName == "Flu Year 1 Day 0"
+m92 <- meta[sel92, ] %>%
+  transmute(age_group = factor(subject.ageGroup, levels = c("Young Adult", "Older Adult")),
+            sex = factor(subject.biologicalSex), cmv = factor(cmv_status))
+X92 <- t(as.matrix(npx[sel92, -1]))
+X92 <- X92[rownames(X), ]                     # the same proteins as our main analysis
+res_paper <- age_test(X92, model.matrix(~ age_group + cmv + sex, data = m92))
+
+data.frame(model = c("ours: age + BMI + sex + batch (86 donors)",
+                     "paper's variables: age + CMV + sex (92 donors)"),
+           proteins_tested = c(nrow(res), nrow(res_paper)),
+           significant_FDR5 = c(n_sig, sum(res_paper$adj.P.Val < 0.05)),
+           IL6_adj_p = signif(c(il6_adj, res_paper["IL6_OID20911", "adj.P.Val"]), 2))
+```
+
+**Reading this**
+
+- **The top results make sense:** CXCL17, WNT9A and GDF15, the markers named in the paper, are among our strongest hits (ranks `r paste(res$rank[match(c("CXCL17", "WNT9A", "GDF15"), res$protein)], collapse = ", ")`).
+- CGA, one of the largest fold changes, is the shared alpha subunit of the hormones FSH and LH, which rise strongly after menopause. About half of the older group are women aged 55–65, so this hit is biologically plausible.
+- **We find many more significant proteins than the paper** (`r n_sig` against 69). With the paper's own adjustment variables on our data the number is even higher (`r sum(res_paper$adj.P.Val < 0.05)`), and IL-6 is significant there too. So the difference is **not** caused by our choice of adjustment variables (BMI, batch).
+- The most likely source is something we cannot reproduce from the paper's description: how the NPX values were processed before the analysis (the paper's model uses "bridged" NPX values), or details of the model and correction. We report this as a discrepancy and do not claim that the paper is wrong.
+
+# Step 10 — Sensitivity checks
+
+**Why:** two choices could change the result: adjusting for BMI (our addition, part 2) and the LOD cut-off of 50% (part 1, step 5, where we noted there is no natural gap in the LOD distribution). For each check we rerun the analysis and compare it with the main analysis.
+
+**What the code does**
+
+- **Without BMI:** the same 86 donors, design `~ age_group + sex + batch`.
+- **LOD cut-offs 25% and 75%:** the 75% version needs proteins that part 1 removed, so the code rebuilds the protein matrix from the raw file: it reads `proteins_npx_raw.csv`, merges the 9 renamed proteins exactly as part 1 does (using `removed_proteins.csv`), keeps the proteins at or below the cut-off, and again removes proteins with missing values at this visit.
+- `summarise_version()` reports per version: how many proteins were tested, how many are significant, and how many of the main analysis's significant proteins are also tested and still significant.
+
+```{r sensitivity}
+# --- rebuild the full (merged) protein matrix, as in part 1 ---
+raw <- read_csv(file.path(data_dir, "proteins_npx_raw.csv"))
+removed <- read_csv(file.path(data_dir, "removed_proteins.csv"))
+merged <- removed %>% filter(grepl("^merged into", reason)) %>%
+  mutate(new = sub("merged into ", "", reason))
+
+R <- as.matrix(raw[, -1]); rownames(R) <- raw$sample_kit_id
+for (i in seq_len(nrow(merged))) {
+  o <- merged$protein[i]; n <- merged$new[i]
+  R[, n] <- ifelse(is.na(R[, n]), R[, o], R[, n])
+}
+R <- R[, !colnames(R) %in% merged$protein]
+stopifnot(all(rownames(R) == meta$sample_kit_id))
+
+X_raw <- t(R[sel, ]); colnames(X_raw) <- m$sample_kit_id
+lod <- ann$pct_below_lod[match(rownames(X_raw), ann$protein)]
+complete <- rowSums(is.na(X_raw)) == 0
+
+lod_version <- function(cutoff) age_test(X_raw[lod <= cutoff & complete, ], design)
+
+# --- the versions ---
+versions <- list(
+  "main: LOD 50%, with BMI"   = res,
+  "without BMI"              = age_test(X, model.matrix(~ age_group + sex + batch, data = m)),
+  "LOD cut-off 25%"          = lod_version(25),
+  "LOD cut-off 75%"          = lod_version(75))
+
+main_sig <- res$protein[res$adj.P.Val < 0.05]
+summarise_version <- function(r, name) {
+  sig <- rownames(r)[r$adj.P.Val < 0.05]
+  data.frame(version = name,
+             proteins_tested = nrow(r),
+             significant = length(sig),
+             main_hits_tested = sum(main_sig %in% rownames(r)),
+             main_hits_still_significant = sum(main_sig %in% sig),
+             new_hits = sum(!sig %in% main_sig),
+             IL6_adj_p = signif(r["IL6_OID20911", "adj.P.Val"], 2))
+}
+sens <- bind_rows(mapply(summarise_version, versions, names(versions), SIMPLIFY = FALSE))
+sens
+```
+
+**Reading this**
+
+- **Without BMI:** `r sens$significant[2]` significant proteins instead of `r sens$significant[1]`. `r sens$main_hits_still_significant[2]` of our `r sens$significant[1]` hits stay significant, and `r sens$new_hits[2]` proteins are only significant without BMI. So for a few dozen proteins, the conclusion depends on whether BMI is taken into account: some apparent age differences go along with the higher BMI of the older group, and for other proteins the age effect only becomes visible once the BMI-related variation is removed. The core of the list does not change.
+- **LOD cut-off:** with a stricter cut-off (25%) fewer proteins are tested, and with a looser one (75%) more. In both cases almost all of our hits that are tested remain significant (`r sens$main_hits_still_significant[3]` of `r sens$main_hits_tested[3]` at 25%, `r sens$main_hits_still_significant[4]` of `r sens$main_hits_tested[4]` at 75%). With the stricter cut-off, `r sens$new_hits[3]` extra proteins become significant: fewer tests make the Benjamini-Hochberg correction a little less strict, so borderline proteins just pass. So the cut-off mainly affects **how many** borderline proteins pass, not the core of the list.
+- IL-6 stays significant at FDR 5% in every version.
+
+# Step 11 — Save the results and the figure for the report
+
+**What the code does:** writes the full result table (all `r nrow(res)` proteins) and the sensitivity table to `results/`, and the volcano plot to `figures/` (PNG and PDF).
+
+```{r save}
+write_csv(res %>% select(protein, panel, rank, logFC, AveExpr, t, P.Value, adj.P.Val, direction),
+          file.path(results_dir, "part3_limma_age_all_proteins.csv"))
+write_csv(sens, file.path(results_dir, "part3_sensitivity.csv"))
+ggsave(file.path(fig_dir, "part3_volcano.png"), volcano, width = 8, height = 5.5, dpi = 300)
+ggsave(file.path(fig_dir, "part3_volcano.pdf"), volcano, width = 8, height = 5.5)
+```
+
+**Figure legend:** *Age-related differences in the plasma proteome at baseline (Flu Year 1 Day 0; `r nrow(m)` donors, `r nrow(res)` proteins). For each protein, a linear model with age group, BMI, sex and Olink batch was fitted with limma; the x-axis shows the difference between older (55–65 y) and young (25–36 y) adults (log2 NPX), the y-axis the −log10 raw p-value. Coloured proteins are significant after Benjamini-Hochberg correction (FDR < 5%, dashed line); blue = higher in older adults, orange = higher in young adults. The 12 proteins with the smallest p-value and IL-6 are labelled.*
+
+# Step 12 — Conclusion
+
+**Result.** Of `r nrow(res)` plasma proteins, `r n_sig` differed between older and young adults at FDR 5% after adjustment for BMI, sex and Olink batch: `r counts$higher_in_older[2]` were higher and `r counts$higher_in_young[2]` lower in older adults. Among these `r n_sig`, about `r round(0.05 * n_sig)` are expected to be false positives. The strongest signals were CXCL17, LTBP2 and WNT9A, which include known markers of ageing named in the paper. IL-6, the protein of part 2, remained significant after correction (FDR = `r signif(il6_adj, 2)`) but ranked only `r res["IL6_OID20911", "rank"]`th. The results were robust to the LOD cut-off; leaving out BMI changed the significance of a few dozen proteins.
+
+**Interpretation, carefully worded**
+
+- "Significant at FDR 5%" is a statement about the **list**, not about one protein: about 5% of the list is expected to be false.
+- "Not significant" does not mean "no difference": with 86 donors, small differences cannot be detected.
+- These are associations in observational data, not proof that ageing causes these differences.
+
+**Limitations**
+
+- One visit only (86 donors); repeated visits are not used.
+- Only two age bands (25–36 and 55–65 y).
+- We find more age-related proteins than the paper, also with the paper's own adjustment variables; the reason (most likely data processing) cannot be checked from the paper.
+- Proteins with 10–50% of values below the LOD are kept; their low values are noisy (part 1, step 5).
+
+```{r session, include=FALSE}
+sessionInfo()
+```
