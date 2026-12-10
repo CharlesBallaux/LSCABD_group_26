@@ -14,9 +14,9 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
                       fig.width = 9, fig.height = 4.2, dpi = 130)
 ```
 
-# Read this first (summary for the group)
+# Summary
 
-**Goal of part 2** (slide 21): formulate one research question with a **multivariable** hypothesis, test it with a suitable statistical model, visualise the result and draw a conclusion.
+**Goal of part 2:** formulate one research question with a **multivariable** hypothesis, test it with a suitable statistical model, visualise the result and draw a conclusion.
 
 **Research question.** Is plasma IL-6 higher in older than in young adults, once body weight (BMI) is taken into account?
 
@@ -28,18 +28,18 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
 
 **Why this question**
 
-- *Inflammaging* is the idea that ageing comes with chronic low-grade inflammation, with IL-6 as a classic marker. *(Beyond the course material.)*
-- The paper reports **no significant age difference** in IL-6, TNF, IL-1B or IL-11 (main text and Extended Data Fig. 1a) and concludes that the age-related changes happen "without systemic inflammation". Its model for the proteins is `NPX ~ age group + CMV + sex` (Methods, "Olink analysis"). **BMI does not appear anywhere in the paper.**
-- Fat tissue produces IL-6 *(beyond the course material)*, and the older adults in our data have a higher BMI (part 1, step 2). So a crude young-vs-old comparison mixes up two things: age itself and body weight. Our question separates them.
+- *Inflammaging* is the idea that ageing comes with chronic low-grade inflammation, with IL-6 as a classic marker (Franceschi et al., 2018).
+- The paper reports **no significant age difference** in IL-6, TNF, IL-1B or IL-11 (main text and Extended Data Fig. 1a) and concludes that the age-related changes happen "without systemic inflammation". Its model for the proteins is a mixed model with `NPX ~ age group + CMV + sex` (Methods, "Olink analysis"). **BMI does not appear anywhere in the paper.** In a second, older cohort (40 to over 90 years) the paper did find a modest correlation of IL-6 with age (r = 0.35).
+- Fat tissue produces IL-6, and the older adults in our data have a higher BMI (part 1, step 2). So a crude young-vs-old comparison mixes up two things: age itself and body weight. Our question separates them.
 
 **Decisions at a glance**
 
 | Choice | Decision | Why |
 |---|---|---|
-| Time point | Flu Year 1 Day 0 only | one sample per donor → independent observations (no pseudoreplication, lesson 1); before vaccination, so no vaccine effect |
-| IL-6 measurement | `IL6_OID20911` (Neurology panel) | IL-6 is measured 4 times (once per panel); this copy has the fewest values below the LOD and agrees best with the other three (step 2) |
+| Time point | Flu Year 1 Day 0 only | one sample per donor → independent observations (no pseudoreplication); before vaccination, so no vaccine effect |
+| IL-6 measurement | `IL6_OID20911` (Neurology panel) | IL-6 is measured 4 times (once per panel); this copy has the fewest values below the LOD and agrees well with the other three (step 2) |
 | BMI | median BMI per donor over all visits | BMI at the Day 0 draw is missing for 18 of 92 donors; BMI barely changes within a person (step 3) |
-| Model | linear regression, `lm()` | continuous outcome on a log2 scale, one sample per person (lesson 3) |
+| Model | linear regression, `lm()` | continuous outcome on a log2 scale, one sample per person |
 | Adjustment | BMI, sex, batch | BMI: the point of the question; sex: standard adjustment, also in the paper's model; batch: partly confounded with age (part 1, step 8) |
 | CMV | sensitivity analysis, not in the main model | in the paper's model, but the paper found no CMV effect on proteins |
 | Age × BMI interaction | extra analysis | does BMI raise IL-6 more strongly in older adults? |
@@ -107,11 +107,11 @@ data.frame(copy = il6_cols,
            mean_correlation_with_other_copies = round((colSums(r) - 1) / 3, 2))
 ```
 
-**Reading this:** `IL6_OID20911` (Neurology panel) has the lowest % below the LOD and the highest average correlation with the other three copies, so it is the most reliable measurement. **Decision:** use `IL6_OID20911`. In step 8 we check that the conclusion is the same with the other three copies.
+**Reading this:** `IL6_OID20911` (Neurology panel) has the lowest % below the LOD and, together with the Oncology copy, the highest average correlation with the other copies, so it is the most reliable measurement. **Decision:** use `IL6_OID20911`. In step 8 we check that the conclusion is the same with the other three copies.
 
 # Step 3 — Build the analysis dataset
 
-**Why:** the hypothesis is about one time point (Flu Year 1 Day 0). At that visit every donor gave exactly one sample, so the observations are independent and an ordinary linear model is allowed. With all visits, the samples of one person would be counted as independent people (pseudoreplication, lesson 1).
+**Why:** the hypothesis is about one time point (Flu Year 1 Day 0). At that visit every donor gave exactly one sample, so the observations are independent and an ordinary linear model is allowed. With all visits, the samples of one person would be counted as independent people (pseudoreplication).
 
 **What the code does**
 
@@ -163,7 +163,7 @@ data.frame(median_within_donor_SD = round(median(sd_per_donor$sd_bmi, na.rm = TR
 
 - **The median SD within a donor** (`r round(median(sd_per_donor$sd_bmi, na.rm = TRUE), 2)` BMI units) is the measure of stability: for a typical person, BMI hardly moves over two years, while BMI differs by `r round(sd(d_all$bmi, na.rm = TRUE), 1)` units (SD) *between* people. So the donor median is a good stand-in for BMI at Day 0.
 - **The maximum** (`r round(max(sd_per_donor$sd_bmi, na.rm = TRUE), 2)`, donor `r sd_per_donor$subject.subjectGuid[1]`) is *not* a measure of stability: one suspicious value (a BMI of 24 between values of 32–38, at a visit where the weight is missing) causes it. A maximum is decided by a single measurement, so it is mainly useful for finding errors.
-- **How we found and fixed two errors:** in a first version of this analysis the maximum was 8.84. When we looked at that donor (BR1028), we found a BMI of 0 with a weight of 0 kg, and a second donor (BR1013) had the same error: missing measurements entered as 0. We set both to `NA` in part 1 (step 2, "BMI check"), where the full check is shown. The median SD barely changed (0.71 → 0.70), the median BMI changed for one donor only (23.5 → 24), and the age effect in step 5 stayed the same (0.501 before and after). The median per donor is robust to such errors: one wrong value among 7–9 correct ones does not move it.
+- **How we found and fixed two errors:** with the raw BMI values the maximum was 8.84. When we looked at that donor (BR1028), we found a BMI of 0 with a weight of 0 kg, and a second donor (BR1013) had the same error: missing measurements entered as 0. We set both to `NA` in part 1 (step 2, "BMI check"), where the full check is shown. The median SD barely changed (0.71 → 0.70), the median BMI changed for one donor only (23.5 → 24), and the age effect in step 5 stayed the same (0.501 before and after). The median per donor is robust to such errors: one wrong value among 7–9 correct ones does not move it.
 
 ```{r complete-cases}
 d <- d_all %>% filter(!is.na(il6), !is.na(bmi)) %>%
@@ -209,7 +209,7 @@ pA | pB
 
 # Step 5 — The main model
 
-**Why linear regression (lesson 3):** the outcome is continuous and already on a log2 scale, and every donor contributes one independent observation. A multiple linear regression estimates the age effect while holding BMI, sex and batch constant. A t-test can only compare two groups and cannot adjust for anything.
+**Why linear regression:** the outcome is continuous and already on a log2 scale, and every donor contributes one independent observation. A multiple linear regression estimates the age effect while holding BMI, sex and batch constant. A t-test can only compare two groups and cannot adjust for anything.
 
 **What the formula means:** `il6 ~ age_group + bmi_c + sex + batch` = "IL-6 is explained by age group, BMI, sex and batch, each added to the others". Each coefficient is the effect of that variable **with the others held constant**.
 
@@ -243,7 +243,7 @@ tidy_lm(fit)
 
 **How batch enters the model.** Batch is a categorical variable with `r nlevels(d$batch)` levels at this visit. A regression model cannot calculate with a label like "20211036", so R turns batch into **dummy variables** (0/1): one per batch except the first, which becomes the **reference** (`r levels(d$batch)[1]`, the first level in numeric order). Each `batch...` coefficient is the average difference in IL-6 between that batch and the reference batch, for donors with the same age group, BMI and sex.
 
-**Why these are "technical corrections, not results".** A batch is a measurement run, not a property of the donor: samples measured at another time, with other reagent lots and plates, can come out systematically higher or lower (part 1, step 7). So a batch coefficient says something about the measurement, not about IL-6 in the body, and we do not interpret or report it as a finding. Batch is in the model to protect the age effect: the batches are unevenly spread over the age groups (step 3), so without batch a measurement difference between batches could look like an age difference (batch as a confounder, lesson 1). With batch in the model, young and older adults are in effect compared *within* each batch. The data themselves are not changed; the correction happens inside the model.
+**Why these are "technical corrections, not results".** A batch is a measurement run, not a property of the donor: samples measured at another time, with other reagent lots and plates, can come out systematically higher or lower (part 1, step 7). So a batch coefficient says something about the measurement, not about IL-6 in the body, and we do not interpret or report it as a finding. Batch is in the model to protect the age effect: the batches are unevenly spread over the age groups (step 3), so without batch a measurement difference between batches could look like an age difference (batch as a confounder). With batch in the model, young and older adults are in effect compared *within* each batch. The data themselves are not changed; the correction happens inside the model.
 
 ## Does the choice of reference batch matter?
 
@@ -296,11 +296,11 @@ data.frame(quantity = c("difference (log2 NPX)", "fold change (2^difference)", "
 
 **From log2 units to something you can say out loud:** NPX is on a log2 scale, so a difference of β NPX means 2^β times as much protein. That is why we convert the estimate (and its CI) with `2^`.
 
-**Reading this:** after adjustment for BMI, sex and batch, older adults have `r round(b, 2)` NPX more IL-6 (95% CI `r round(ci[1], 2)` to `r round(ci[2], 2)`; p = `r signif(p, 2)`). That is about `r round((2^b - 1) * 100)`% more IL-6 (95% CI `r round((2^ci[1] - 1) * 100)`% to `r round((2^ci[2] - 1) * 100)`%). The CI does not include 0, which matches p < 0.05. BMI itself is also strongly associated with IL-6: `r round(b_bmi, 3)` NPX per BMI unit (p = `r signif(p_bmi, 2)`), so 5 BMI units higher ≈ `r round((2^(5 * b_bmi) - 1) * 100)`% more IL-6. The model explains `r round(summary(fit)$r.squared * 100)`% of the variation in IL-6 (R²).
+**Reading this:** after adjustment for BMI, sex and batch, older adults have `r round(b, 2)` NPX more IL-6 (95% CI `r round(ci[1], 2)` to `r round(ci[2], 2)`; p = `r signif(p, 2)`). That is about `r round((2^b - 1) * 100)`% more IL-6 (95% CI `r round((2^ci[1] - 1) * 100)`% to `r round((2^ci[2] - 1) * 100)`%). The CI does not include 0, which matches p < 0.05. BMI itself is also strongly associated with IL-6: `r round(b_bmi, 3)` NPX per BMI unit (p = `r format(signif(p_bmi, 2), scientific = TRUE)`), so 5 BMI units higher ≈ `r round((2^(5 * b_bmi) - 1) * 100)`% more IL-6. The model explains `r round(summary(fit)$r.squared * 100)`% of the variation in IL-6 (R²).
 
 # Step 6 — Check the model assumptions
 
-**Why:** the p-value and CI of a linear model are only trustworthy if its assumptions hold (lesson 3, slides 17–43). The rubric asks for this explicitly.
+**Why:** the p-value and CI of a linear model are only trustworthy if its assumptions hold .
 
 | Assumption | What it means | How we check |
 |---|---|---|
@@ -399,13 +399,13 @@ age_effects %>% mutate(across(estimate:CI95_high, \(x) round(x, 3)), p_value = s
 
 **Reading this:** without adjustment, older adults have `r round(age_effects$estimate[1], 2)` NPX more IL-6. Adding sex and batch hardly changes that (`r round(age_effects$estimate[2], 2)`). Adding BMI lowers it to `r round(age_effects$estimate[3], 2)`: about `r round((1 - age_effects$estimate[3] / age_effects$estimate[2]) * 100)`% of the age difference in model 2 goes along with the BMI difference between the groups. The rest stays and is still significant. Adding CMV changes nothing (`r round(age_effects$estimate[4], 2)`), so CMV status does not confound the result.
 
-**A point for the defence: is BMI a confounder or part of the ageing process?** A confounder is a third variable that is related to both the exposure and the outcome (lesson 1). BMI is related to age group and to IL-6, so it fits that definition. But body weight also rises *because* people age, so part of the BMI effect could be a route from ageing to IL-6 (a mediator). That is why we phrase the result carefully: we estimate the age difference **at the same BMI**, so the part of the age effect that does not run through body weight. *(The confounder/mediator distinction goes slightly beyond the course material.)*
+**Is BMI a confounder or part of the ageing process?** A confounder is a third variable that is related to both the exposure and the outcome. BMI is related to age group and to IL-6, so it fits that definition. But body weight also rises *because* people age, so part of the BMI effect could be a route from ageing to IL-6 (a mediator). That is why we phrase the result carefully: we estimate the age difference **at the same BMI**, so the part of the age effect that does not run through body weight.
 
 # Step 8 — Extra analyses and robustness
 
 ## Does BMI matter more in older adults? (interaction)
 
-**Why:** slide 21 explicitly allows an interaction. An interaction asks whether the effect of one variable depends on another: here, whether the slope of IL-6 against BMI differs between young and older adults (in panel B of step 4 the two lines are not exactly parallel).
+**Why:** an interaction asks whether the effect of one variable depends on another: here, whether the slope of IL-6 against BMI differs between young and older adults (in panel B of step 4 the two lines are not exactly parallel).
 
 **What the code does**
 
@@ -453,7 +453,7 @@ data.frame(model = c("all donors", "without most influential donor"),
 
 # Step 9 — Figure for the report
 
-**Why:** the report needs one publication-quality figure that directly supports the hypothesis (rubric: visualisation quality). Panels A and B show the data; panel C shows the answer: the age effect with its 95% CI, and how it changes when we adjust for more variables.
+**Why:** one figure that directly supports the hypothesis. Panels A and B show the data; panel C shows the answer: the age effect with its 95% CI, and how it changes when we adjust for more variables.
 
 **What the code does:** reuses panels A and B from step 4 and adds a "forest plot" (C): one dot per model with a horizontal line for the 95% CI. The dashed line at 0 means "no difference". `ggsave()` writes the figure to `figures/` (as PNG and PDF) for the report; the table with the age effects goes to `results/`.
 
@@ -477,20 +477,21 @@ ggsave(file.path(fig_dir, "part2_IL6_age_BMI.pdf"), fig, width = 11, height = 4.
 write_csv(age_effects, file.path(results_dir, "part2_age_effects.csv"))
 ```
 
-**Suggested figure legend:** *Figure X. Plasma IL-6 at baseline (Flu Year 1 Day 0) in young (25–36 y) and older (55–65 y) adults (n = `r nrow(d)`). (A) IL-6 per age group; each dot is one donor. (B) IL-6 against BMI (median per donor), with a least-squares line per age group. (C) Difference in IL-6 between older and young adults (log2 NPX, 95% CI) from linear regression models with increasing adjustment; the diamond marks the main model (adjusted for BMI, sex and Olink batch).*
+**Figure legend:** *Plasma IL-6 at baseline (Flu Year 1 Day 0) in young (25–36 y) and older (55–65 y) adults (n = `r nrow(d)`). (A) IL-6 per age group; each dot is one donor. (B) IL-6 against BMI (median per donor), with a least-squares line per age group. (C) Difference in IL-6 between older and young adults (log2 NPX, 95% CI) from linear regression models with increasing adjustment; the diamond marks the main model (adjusted for BMI, sex and Olink batch).*
 
 # Step 10 — Conclusion
 
-**Result.** In `r nrow(d)` healthy adults at baseline, plasma IL-6 was `r round(b, 2)` NPX higher in older than in young adults (95% CI `r round(ci[1], 2)`–`r round(ci[2], 2)`; p = `r signif(p, 2)`), adjusted for BMI, sex and Olink batch. This corresponds to about `r round((2^b - 1) * 100)`% more IL-6. Adjusting for BMI reduced the age difference by about `r round((1 - age_effects$estimate[3] / age_effects$estimate[2]) * 100)`%, but did not remove it. The result was the same with all four IL-6 measurements, with additional adjustment for CMV, with a curved BMI effect, and without the most influential donor. **The hypothesis is supported.**
+**Result.** In `r nrow(d)` healthy adults at baseline, plasma IL-6 was `r round(b, 2)` NPX higher in older than in young adults (95% CI `r round(ci[1], 2)`–`r round(ci[2], 2)`; p = `r signif(p, 2)`), adjusted for BMI, sex and Olink batch. This corresponds to about `r round((2^b - 1) * 100)`% more IL-6. Adjusting for BMI reduced the age difference by about `r round((1 - age_effects$estimate[3] / age_effects$estimate[2]) * 100)`%, but did not remove it. The age effect was positive and significant with all four IL-6 measurements, with additional adjustment for CMV, with a curved BMI effect, and without the most influential donor. **The hypothesis is supported.**
 
-**How this relates to the paper.** The paper reports no significant age difference in IL-6 (main text; Extended Data Fig. 1a). Its comparison of all proteins (Fig. 1b) uses the **same visit** as we do (Flu Year 1 Day 0), with the model `NPX ~ age group + CMV + sex` and a correction for multiple testing (Methods, "Olink analysis"; legend of Fig. 1b). Our result differs, and the difference is **not** explained by our choice of adjustment variables:
+**How this relates to the paper.** The paper reports no significant age difference in IL-6 in this cohort (main text; Extended Data Fig. 1a). Its comparison of all proteins (Fig. 1b) uses the **same visit** as we do (Flu Year 1 Day 0), with a mixed model (lme4) `NPX ~ age group + CMV + sex` on "bridged" NPX values and a correction for multiple testing (Methods, "Olink analysis"; legend of Fig. 1b). Our result differs, and the difference is **not** explained by our choice of adjustment variables:
 
 - With the paper's own adjustment variables (age group, CMV, sex) on our data, IL-6 is still clearly higher in older adults (part 3, step 9).
 - IL-6 also stays significant after correcting for multiple testing over all ~1300 proteins (part 3).
-- So the difference most likely lies in something we cannot reproduce from the paper's description, for example how the NPX values were processed before the analysis (the paper's model uses "bridged" NPX values) or details of the model fitting. We report this openly as a discrepancy, not as a correction of the paper.
+- So the difference most likely lies in something we cannot reproduce from the paper's description, for example how the NPX values were processed before the analysis (the paper's model uses "bridged" NPX values) or details of the model fitting (the random effect of the mixed model is not described). We report this openly as a discrepancy, not as a correction of the paper.
+- In its second cohort, which spans 40 to over 90 years, the paper did report a modest correlation between IL-6 and age (r = 0.35, adjusted p = 2.9 × 10⁻⁷), which is in line with our result.
 - Extended Data Fig. 1a shows IL-6 over time with Spearman correlations, not a model adjusted for BMI and batch.
 
-**Limitations (for the Discussion)**
+**Limitations**
 
 - Observational data: we show an association between age group and IL-6, not that ageing causes it.
 - BMI may partly be a route from ageing to IL-6 (step 7), so "independent of BMI" means "at the same BMI".
@@ -498,16 +499,10 @@ write_csv(age_effects, file.path(results_dir, "part2_age_effects.csv"))
 - One time point: we do not use the repeated measurements (a mixed model over all Day 0 visits would be an extension).
 - The residuals are slightly right-skewed (step 6). The result held in every robustness check, but the p-value should not be read with more precision than it has.
 
-# Questions to expect at the defence
+# References
 
-- **Why a linear model and not a t-test?** A t-test compares two groups and cannot adjust for BMI, sex or batch. A linear model with only age group is the same as a t-test (model 1 in step 7); adding variables makes it multivariable.
-- **Why only Flu Year 1 Day 0?** One sample per donor → independent observations, no pseudoreplication. Before the vaccine → no vaccine effect on IL-6.
-- **Why is batch in the model?** Batch shifts the NPX values (part 1, step 7) and is unevenly spread over the age groups (step 3). Without it, a batch difference could look like an age difference.
-- **Does the choice of reference batch change the result?** No (step 5): the age effect, BMI effect and R² are identical with every reference; only the intercept and the batch coefficients change, because they are comparisons with the reference. We use the largest batch as reference.
-- **No batch coefficient is significant, so why not drop batch?** It was included in advance because of the design (confounded with age, largest source of variation in part 1). Dropping variables based on their p-value is data-driven and makes the other p-values less reliable. Batch as a whole is tested with one F-test (`drop1`), not with the separate coefficients.
-- **What does a coefficient of 0.5 mean?** 0.5 NPX higher on a log2 scale = 2^0.5 ≈ 1.41 times as much IL-6, so about 41% more, at the same BMI, sex and batch.
-- **Why this IL-6 copy?** Fewest values below the LOD and best agreement with the other copies; chosen before looking at the result, and the result is the same for all four (step 8).
-- **The paper found no effect, you do. Who is right?** We cannot settle that with the data we have. The paper analysed the same visit, but with the paper's own adjustment variables our data still show the IL-6 difference (part 3, step 9), so it is not caused by our modelling choices. The most likely source is a difference in data processing (the paper uses "bridged" NPX) or model details that the paper does not describe. We report it as a discrepancy.
+- Franceschi, C., Garagnani, P., Parini, P., Giuliani, C., & Santoro, A. (2018). Inflammaging: a new immune-metabolic viewpoint for age-related diseases. *Nature Reviews Endocrinology*, 14(10), 576–590.
+- Gong, Q. et al. (2025). Multi-omic profiling reveals age-related immune dynamics in healthy adults. *Nature*, 648, 696–706.
 
 ```{r session, include=FALSE}
 sessionInfo()
