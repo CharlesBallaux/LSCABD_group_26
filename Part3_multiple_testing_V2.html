@@ -2166,6 +2166,11 @@ protein has a 5% chance of being wrong, and we cannot tell
 0.05. If age had no effect at all, we would still expect about 66 of
 them (5% of 1316) by chance alone; that is why the correction is
 needed.</li>
+<li><strong>Significant is not the same as large.</strong> Among the 272
+hits the median difference is 0.35 NPX: about 27% more protein in one
+age group than in the other. 67 hits differ by at least 41% (|logFC| ≥
+0.5) and only 7 by a factor of 2 or more. So most age differences are
+real but modest shifts; a few proteins change a lot.</li>
 <li><strong>Bonferroni</strong> (controls the chance of even one false
 positive) keeps only 55. It is meant for situations where no false
 positive is acceptable, such as clinical trials; for this exploratory
@@ -2379,8 +2384,9 @@ remains significant</strong> (FDR = 0.023; rank 187 of 1316). So the
 part 2 result is not a fluke of testing only one protein.</li>
 <li>Two of the four IL-6 copies pass FDR 5%, two do not (FDR 0.05–0.09).
 Their age effects all point the same way and are similar in size; the
-difference is in the strength of the evidence, which is lower for the
-noisier copies (part 2, step 2).</li>
+difference is in the strength of the evidence. For the Inflammation copy
+this fits its higher % below the LOD and its lower agreement with the
+other copies (part 2, step 2).</li>
 <li>IL-6 is <strong>not</strong> among the strongest age signals: about
 186 proteins have a smaller p-value. Ageing in this cohort is not mainly
 an inflammation story.</li>
@@ -2389,12 +2395,12 @@ an inflammation story.</li>
 <div id="step-9-comparison-with-the-paper" class="section level1">
 <h1>Step 9 — Comparison with the paper</h1>
 <p><strong>Why:</strong> check whether the top results make sense. The
-paper analysed <strong>the same visit</strong> (Flu Year 1 Day 0) with a
-mixed model (lme4) and multiple-testing correction (Fig. 1b), using
-<code>NPX ~ age group + CMV + sex</code> on “bridged” NPX values
-(Methods, “Olink analysis”). It reports <strong>69 proteins</strong> (65
-higher, 4 lower in older adults) and names CXCL17, WNT9A and GDF15 as
-known markers of ageing.</p>
+paper analysed <strong>the same visit</strong> (Flu Year 1 Day 0) with
+<code>NPX ~ age group + CMV + sex</code> on “bridged” NPX values and
+multiple-testing correction (Methods, “Olink analysis”; Fig. 1b; the
+Methods mention lme4, the Fig. 1b legend a linear model). It reports
+<strong>69 proteins</strong> (65 higher, 4 lower in older adults) and
+names CXCL17, WNT9A and GDF15 as known markers of ageing.</p>
 <p><strong>What the code does</strong></p>
 <ul>
 <li>The first table looks up the three markers named in the paper.</li>
@@ -2438,6 +2444,52 @@ the results for the age coefficient.</li>
 <td align="right">7</td>
 <td align="right">0.61</td>
 <td align="right">0</td>
+</tr>
+</tbody>
+</table>
+</div>
+<pre class="r"><code># CGA and PAEP: mean NPX per sex and age group (the 86 donors of the main analysis)
+m %&gt;% mutate(CGA = X[&quot;CGA&quot;, ], PAEP = X[&quot;PAEP&quot;, ]) %&gt;%
+  group_by(sex, age_group) %&gt;% summarise(donors = n(), CGA = round(mean(CGA), 2), PAEP = round(mean(PAEP), 2), .groups = &quot;drop&quot;)</code></pre>
+<div class="kable-table">
+<table>
+<thead>
+<tr class="header">
+<th align="left">sex</th>
+<th align="left">age_group</th>
+<th align="right">donors</th>
+<th align="right">CGA</th>
+<th align="right">PAEP</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Female</td>
+<td align="left">Young Adult</td>
+<td align="right">26</td>
+<td align="right">0.65</td>
+<td align="right">2.67</td>
+</tr>
+<tr class="even">
+<td align="left">Female</td>
+<td align="left">Older Adult</td>
+<td align="right">25</td>
+<td align="right">3.02</td>
+<td align="right">0.05</td>
+</tr>
+<tr class="odd">
+<td align="left">Male</td>
+<td align="left">Young Adult</td>
+<td align="right">16</td>
+<td align="right">0.22</td>
+<td align="right">0.27</td>
+</tr>
+<tr class="even">
+<td align="left">Male</td>
+<td align="left">Older Adult</td>
+<td align="right">19</td>
+<td align="right">0.94</td>
+<td align="right">0.32</td>
 </tr>
 </tbody>
 </table>
@@ -2497,10 +2549,15 @@ data.frame(model = c(&quot;ours: age + BMI + sex + batch (86 donors)&quot;,
 <li><strong>The top results make sense:</strong> CXCL17, WNT9A and
 GDF15, the markers named in the paper, are among our strongest hits
 (ranks 1, 3, 7).</li>
-<li>CGA, one of the largest fold changes, is the shared alpha subunit of
-the hormones FSH and LH, which rise strongly after menopause. About half
-of the older group are women aged 55–65, so this hit is biologically
-plausible.</li>
+<li><strong>Some hits are menopause rather than ageing in
+general.</strong> CGA (higher in older adults) is the shared alpha
+subunit of FSH and LH, which rise strongly after menopause; PAEP
+(glycodelin, lower in older adults) is made by the endometrium of
+premenopausal women. The second table above shows that both change
+almost only in women. The model adjusts for sex as an <em>additive</em>
+term, so their logFC is an average over a large change in women and a
+small one in men. This is real biology, but “age group” in women here
+also means “before vs after menopause”.</li>
 <li><strong>We find many more significant proteins than the
 paper</strong> (272 against 69). With the paper’s own adjustment
 variables on our data the number is even higher (353), and IL-6 is
@@ -2509,8 +2566,10 @@ by our choice of adjustment variables (BMI, batch).</li>
 <li>The most likely source is something we cannot reproduce from the
 paper’s description: how the NPX values were processed before the
 analysis (the paper’s model uses “bridged” NPX values), or details of
-the model and correction. We report this as a discrepancy and do not
-claim that the paper is wrong.</li>
+the model and correction. Note that the paper’s variables leave out
+batch; on our data, where batch is partly confounded with age, that may
+itself add apparent age differences. We report this as a discrepancy and
+do not claim that the paper is wrong.</li>
 </ul>
 </div>
 <div id="step-10-sensitivity-checks" class="section level1">
@@ -2651,10 +2710,11 @@ variation is removed. The core of the list does not change.</li>
 proteins are tested, and with a looser one (75%) more. In both cases
 almost all of our hits that are tested remain significant (266 of 266 at
 25%, 269 of 272 at 75%). With the stricter cut-off, 23 extra proteins
-become significant: fewer tests make the Benjamini-Hochberg correction a
-little less strict, so borderline proteins just pass. So the cut-off
-mainly affects <strong>how many</strong> borderline proteins pass, not
-the core of the list.</li>
+become significant: the proteins removed are mostly ones without an age
+effect, so the share of real effects among the tests rises, and
+Benjamini-Hochberg then lets more borderline proteins through. So the
+cut-off mainly affects <strong>how many</strong> borderline proteins
+pass, not the core of the list.</li>
 <li>IL-6 stays significant at FDR 5% in every version.</li>
 </ul>
 </div>

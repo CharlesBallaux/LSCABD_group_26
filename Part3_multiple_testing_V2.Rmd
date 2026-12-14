@@ -218,6 +218,7 @@ n_sig <- sum(res$adj.P.Val < 0.05)
 - At **FDR 5%**, `r n_sig` of the `r nrow(res)` proteins differ between older and young adults: `r counts$higher_in_older[2]` higher in older adults, `r counts$higher_in_young[2]` higher in young adults. Most age-related proteins *increase* with age, as in the paper.
 - **What FDR 5% means for this list:** among the `r n_sig` proteins we call significant, we expect about 5% to be false positives, so roughly `r round(0.05 * n_sig)` proteins. It does **not** mean that each protein has a 5% chance of being wrong, and we cannot tell *which* ones are the false positives.
 - **Without correction**, `r counts$proteins[1]` proteins would have p < 0.05. If age had no effect at all, we would still expect about `r round(0.05 * nrow(res))` of them (5% of `r nrow(res)`) by chance alone; that is why the correction is needed.
+- **Significant is not the same as large.** Among the `r n_sig` hits the median difference is `r round(median(abs(res$logFC[res$adj.P.Val < 0.05])), 2)` NPX: about `r round((2^median(abs(res$logFC[res$adj.P.Val < 0.05])) - 1) * 100)`% more protein in one age group than in the other. `r sum(abs(res$logFC[res$adj.P.Val < 0.05]) >= 0.5)` hits differ by at least 41% (|logFC| ≥ 0.5) and only `r sum(abs(res$logFC[res$adj.P.Val < 0.05]) >= 1)` by a factor of 2 or more. So most age differences are real but modest shifts; a few proteins change a lot.
 - **Bonferroni** (controls the chance of even one false positive) keeps only `r counts$proteins[3]`. It is meant for situations where no false positive is acceptable, such as clinical trials; for this exploratory question FDR is the better fit.
 
 # Step 6 — Check: the p-value histogram
@@ -308,12 +309,12 @@ il6_adj <- res["IL6_OID20911", "adj.P.Val"]
 
 - The age effect of IL-6 is exactly the same in limma and in part 2 (`r round(res["IL6_OID20911", "logFC"], 3)` NPX). This is also a check that the design matrix is correct.
 - **After correction for `r nrow(res)` tests, IL-6 (Neurology copy) remains significant** (FDR = `r signif(il6_adj, 2)`; rank `r res["IL6_OID20911", "rank"]` of `r nrow(res)`). So the part 2 result is not a fluke of testing only one protein.
-- Two of the four IL-6 copies pass FDR 5%, two do not (FDR 0.05–0.09). Their age effects all point the same way and are similar in size; the difference is in the strength of the evidence, which is lower for the noisier copies (part 2, step 2).
+- Two of the four IL-6 copies pass FDR 5%, two do not (FDR 0.05–0.09). Their age effects all point the same way and are similar in size; the difference is in the strength of the evidence. For the Inflammation copy this fits its higher % below the LOD and its lower agreement with the other copies (part 2, step 2).
 - IL-6 is **not** among the strongest age signals: about `r res["IL6_OID20911", "rank"] - 1` proteins have a smaller p-value. Ageing in this cohort is not mainly an inflammation story.
 
 # Step 9 — Comparison with the paper
 
-**Why:** check whether the top results make sense. The paper analysed **the same visit** (Flu Year 1 Day 0) with a mixed model (lme4) and multiple-testing correction (Fig. 1b), using `NPX ~ age group + CMV + sex` on "bridged" NPX values (Methods, "Olink analysis"). It reports **69 proteins** (65 higher, 4 lower in older adults) and names CXCL17, WNT9A and GDF15 as known markers of ageing.
+**Why:** check whether the top results make sense. The paper analysed **the same visit** (Flu Year 1 Day 0) with `NPX ~ age group + CMV + sex` on "bridged" NPX values and multiple-testing correction (Methods, "Olink analysis"; Fig. 1b; the Methods mention lme4, the Fig. 1b legend a linear model). It reports **69 proteins** (65 higher, 4 lower in older adults) and names CXCL17, WNT9A and GDF15 as known markers of ageing.
 
 **What the code does**
 
@@ -323,6 +324,10 @@ il6_adj <- res["IL6_OID20911", "adj.P.Val"]
 ```{r paper}
 res %>% filter(protein %in% c("CXCL17", "WNT9A", "GDF15")) %>%
   transmute(protein, rank, logFC = round(logFC, 2), adj.P.Val = signif(adj.P.Val, 2))
+
+# CGA and PAEP: mean NPX per sex and age group (the 86 donors of the main analysis)
+m %>% mutate(CGA = X["CGA", ], PAEP = X["PAEP", ]) %>%
+  group_by(sex, age_group) %>% summarise(donors = n(), CGA = round(mean(CGA), 2), PAEP = round(mean(PAEP), 2), .groups = "drop")
 
 age_test <- function(X, design) {
   topTable(eBayes(lmFit(X, design)), coef = "age_groupOlder Adult",
@@ -347,9 +352,9 @@ data.frame(model = c("ours: age + BMI + sex + batch (86 donors)",
 **Reading this**
 
 - **The top results make sense:** CXCL17, WNT9A and GDF15, the markers named in the paper, are among our strongest hits (ranks `r paste(res$rank[match(c("CXCL17", "WNT9A", "GDF15"), res$protein)], collapse = ", ")`).
-- CGA, one of the largest fold changes, is the shared alpha subunit of the hormones FSH and LH, which rise strongly after menopause. About half of the older group are women aged 55–65, so this hit is biologically plausible.
+- **Some hits are menopause rather than ageing in general.** CGA (higher in older adults) is the shared alpha subunit of FSH and LH, which rise strongly after menopause; PAEP (glycodelin, lower in older adults) is made by the endometrium of premenopausal women. The second table above shows that both change almost only in women. The model adjusts for sex as an *additive* term, so their logFC is an average over a large change in women and a small one in men. This is real biology, but "age group" in women here also means "before vs after menopause".
 - **We find many more significant proteins than the paper** (`r n_sig` against 69). With the paper's own adjustment variables on our data the number is even higher (`r sum(res_paper$adj.P.Val < 0.05)`), and IL-6 is significant there too. So the difference is **not** caused by our choice of adjustment variables (BMI, batch).
-- The most likely source is something we cannot reproduce from the paper's description: how the NPX values were processed before the analysis (the paper's model uses "bridged" NPX values), or details of the model and correction. We report this as a discrepancy and do not claim that the paper is wrong.
+- The most likely source is something we cannot reproduce from the paper's description: how the NPX values were processed before the analysis (the paper's model uses "bridged" NPX values), or details of the model and correction. Note that the paper's variables leave out batch; on our data, where batch is partly confounded with age, that may itself add apparent age differences. We report this as a discrepancy and do not claim that the paper is wrong.
 
 # Step 10 — Sensitivity checks
 
@@ -407,7 +412,7 @@ sens
 **Reading this**
 
 - **Without BMI:** `r sens$significant[2]` significant proteins instead of `r sens$significant[1]`. `r sens$main_hits_still_significant[2]` of our `r sens$significant[1]` hits stay significant, and `r sens$new_hits[2]` proteins are only significant without BMI. So for a few dozen proteins, the conclusion depends on whether BMI is taken into account: some apparent age differences go along with the higher BMI of the older group, and for other proteins the age effect only becomes visible once the BMI-related variation is removed. The core of the list does not change.
-- **LOD cut-off:** with a stricter cut-off (25%) fewer proteins are tested, and with a looser one (75%) more. In both cases almost all of our hits that are tested remain significant (`r sens$main_hits_still_significant[3]` of `r sens$main_hits_tested[3]` at 25%, `r sens$main_hits_still_significant[4]` of `r sens$main_hits_tested[4]` at 75%). With the stricter cut-off, `r sens$new_hits[3]` extra proteins become significant: fewer tests make the Benjamini-Hochberg correction a little less strict, so borderline proteins just pass. So the cut-off mainly affects **how many** borderline proteins pass, not the core of the list.
+- **LOD cut-off:** with a stricter cut-off (25%) fewer proteins are tested, and with a looser one (75%) more. In both cases almost all of our hits that are tested remain significant (`r sens$main_hits_still_significant[3]` of `r sens$main_hits_tested[3]` at 25%, `r sens$main_hits_still_significant[4]` of `r sens$main_hits_tested[4]` at 75%). With the stricter cut-off, `r sens$new_hits[3]` extra proteins become significant: the proteins removed are mostly ones without an age effect, so the share of real effects among the tests rises, and Benjamini-Hochberg then lets more borderline proteins through. So the cut-off mainly affects **how many** borderline proteins pass, not the core of the list.
 - IL-6 stays significant at FDR 5% in every version.
 
 # Step 11 — Save the results and the figure for the report
