@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+# R / RStudio
+.Rhistory
+.RData
+.Rproj.user/
+# Jupyter / Python
+.ipynb_checkpoints/
+__pycache__/
+# Word lock files
+~$*
+# Python virtual environment
+.venv/

@@ -1,0 +1,9 @@
+,accuracy,sensitivity,specificity,precision,F1,ROC AUC
+dummy (random guess),0.475,0.504,0.445,0.482,0.493,0.475
+batch only,0.625,0.901,0.344,0.584,0.709,0.676
+logistic regression (all),0.969,0.939,1.0,1.0,0.969,0.997
+random forest (all),0.954,0.924,0.984,0.984,0.953,0.992
+kNN (all),0.873,0.84,0.906,0.902,0.87,0.939
+"logistic regression, 20 prot.",0.927,0.924,0.93,0.931,0.927,0.985
+"logistic regression, 5 prot.",0.857,0.855,0.859,0.862,0.858,0.935
+"logistic regression, 1 prot.",0.788,0.771,0.805,0.802,0.786,0.869

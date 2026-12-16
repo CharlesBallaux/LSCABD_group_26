@@ -1,0 +1,6 @@
+sample_kit_id,subject.subjectGuid,olink_batch_id,sample.visitName,pct_below_lod,n_missing_npx,distance
+KT02473,BR1043,Q-02017,Flu Year 2 Day 0,5.2,0,35.5
+KT00397,BR1018,20211037,Flu Year 1 Day 90,6.7,0,34.7
+KT01598,BR1007,20211037,Immune Variation Day 0,8.2,0,32.7
+KT00280,BR1032,20201752,Immune Variation Day 90,5.2,2,26.5
+KT01553,BR2003,20211037,Immune Variation Day 7,7.2,0,24.2

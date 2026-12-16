@@ -1,0 +1,5 @@
+version,proteins_tested,significant,main_hits_tested,main_hits_still_significant,new_hits,IL6_adj_p
+"main: LOD 50%, with BMI",1316,272,272,272,0,0.023
+without BMI,1316,258,272,235,23,0.016
+LOD cut-off 25%,1230,289,266,266,23,0.022
+LOD cut-off 75%,1398,271,272,269,2,0.024
